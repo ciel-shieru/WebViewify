@@ -1,0 +1,6 @@
+[env]
+JAVA_HOME = "$(root)/java"
+
+[tools]
+java = { version = "17", description = "Temurin 17" }
+android-sdk = { version = "latest", packages = ["cmdline-tools;latest", "platforms;android-35", "build-tools;35.0.0", "platform-tools"] }
