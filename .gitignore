@@ -1,0 +1,47 @@
+# Gradle
+.gradle/
+build/
+!**/src/main/**/build.snippets
+local.properties
+*/build/
+
+# Android
+*.ap_
+*.apk
+*.aab
+*.dex
+local.properties
+proguard_mappings.txt
+**/generated/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Signing (NEVER commit)
+*.jks
+*.keystore
+*.p12
+signing.properties
+google-services.json
+
+# Build artifacts
+build/
+out/
+**/build/assetlinks/**
+
+# Envs
+.env
+.env.*
+
+# Misc
+coverage/
+reports/
+tmp/
