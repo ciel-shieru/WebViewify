@@ -87,7 +87,7 @@ class PushNotificationManager(
         return webPushCapabilities
     }
 
-    @Synchronized
+    @get:Synchronized
     private var webPushCapabilities: WebPushCapabilities = WebPushCapabilities(
         isSecureContext = false,
         hasServiceWorker = false,

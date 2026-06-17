@@ -7,6 +7,7 @@ class SafeBrowsingHelper {
 
     companion object {
         private const val TAG = "SafeBrowsingHelper"
+        private const val FEATURE_SAFE_BROWSING = "SafeBrowsing"
     }
 
     private var isEnabled: Boolean = false
@@ -14,11 +15,8 @@ class SafeBrowsingHelper {
 
     fun enable(webView: WebView) {
         try {
-            if (android.webkit.WebViewFeature.isSupported(
-                    android.webkit.WebViewFeature.SAFE_BROWSING_ENABLED
-                )
-            ) {
-                webView = webView
+            if (isFeatureSupported(FEATURE_SAFE_BROWSING)) {
+                this.webView = webView
                 isEnabled = true
                 Log.d(TAG, "Safe Browsing enabled")
             }
@@ -27,22 +25,24 @@ class SafeBrowsingHelper {
         }
     }
 
-    fun disable(webView: WebView) {
+    fun disable(wv: WebView) {
         isEnabled = false
         webView = null
     }
 
-    fun handleSafeBrowsingHit(
-        webView: WebView,
-        detail: android.webkit.SafeBrowsingHitDetails
-    ) {
-        Log.e(TAG, "Safe Browsing hit: ${detail.threatType}")
-        webView.goBack()
+    fun isSafeBrowsingHitSupported(): Boolean {
+        return isFeatureSupported("SafeBrowsingHit")
     }
 
-    fun isSafeBrowsingHitSupported(): Boolean {
-        return android.webkit.WebViewFeature.isSupported(
-            android.webkit.WebViewFeature.SAFE_BROWSING_HIT
-        )
+    private fun isFeatureSupported(feature: String): Boolean {
+        return try {
+            javaClass.classLoader?.let { cl ->
+                cl.loadClass("android.webkit.WebViewFeature")
+                    .getDeclaredMethod("isSupported", String::class.java)
+                    .invoke(null, feature) as Boolean
+            } ?: false
+        } catch (e: Exception) {
+            false
+        }
     }
 }

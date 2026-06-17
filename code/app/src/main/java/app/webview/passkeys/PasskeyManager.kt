@@ -1,7 +1,6 @@
 package app.webview.passkeys
 
 import android.util.Log
-import android.webkit.WebSettingsCompat
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat as XWebSettingsCompat
 import androidx.webkit.WebViewFeature

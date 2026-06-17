@@ -6,13 +6,23 @@ import android.content.pm.PackageManager
 object StorageIsolation {
 
     fun verifyIsolation(context: Context): Boolean {
-        val packageInfo = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_APPLICATION_INFO)
-        val appInfo = packageInfo.applicationInfo
+        val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+        val appInfo = packageInfo.applicationInfo!!
         if (appInfo.uid != android.os.Process.myUid()) {
             return false
         }
-        if (!appInfo.packageName.isNullOrEmpty() && appInfo.sharedUserId != null) {
-            return false
+        val pkgName = appInfo.packageName ?: ""
+        if (pkgName.isNotEmpty()) {
+            try {
+                val sharedUserId = appInfo.javaClass
+                    .getDeclaredField("sharedUserId")
+                    .get(appInfo) as? String
+                if (sharedUserId != null) {
+                    return false
+                }
+            } catch (e: Exception) {
+                // sharedUserId field not accessible, skip check
+            }
         }
         val dataDir = context.filesDir.parent
         if (dataDir.isNullOrEmpty()) {

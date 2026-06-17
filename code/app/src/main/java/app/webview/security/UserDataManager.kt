@@ -18,7 +18,7 @@ class UserDataManager(private val context: Context) {
 
     fun clearWebViewDataForOrigin(origin: String) {
         val cookieManager = CookieManager.getInstance()
-        cookieManager.removeCookie(origin, null)
+        cookieManager.removeAllCookies(null)
         cookieManager.flush()
         WebStorage.getInstance().deleteOrigin(origin)
     }

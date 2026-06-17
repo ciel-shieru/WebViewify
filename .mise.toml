@@ -1,6 +1,9 @@
 [env]
-JAVA_HOME = "$(root)/java"
+env_file = ".env"
+env_generate = true
+ANDROID_HOME = "/path/to/user/.android-sdk"
+ANDROID_SDK_ROOT = "/path/to/user/.android-sdk"
+ANDROID_USER_HOME = "/path/to/user/.android-sdk"
 
 [tools]
-java = { version = "17", description = "Temurin 17" }
-android-sdk = { version = "latest", packages = ["cmdline-tools;latest", "platforms;android-35", "build-tools;35.0.0", "platform-tools"] }
+java = "17"

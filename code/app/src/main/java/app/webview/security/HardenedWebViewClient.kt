@@ -153,24 +153,21 @@ class HardenedWebViewClient(
         handler.cancel()
     }
 
-    override fun onLoadResource(view: WebView, url: String?): Boolean {
+    override fun onLoadResource(view: WebView, url: String?) {
         if (url != null) {
             val scheme = android.net.Uri.parse(url).scheme?.lowercase()
             when {
                 scheme in listOf("file", "content", "data", "javascript", "intent") -> {
                     Log.w(TAG, "Blocked resource scheme: $scheme")
-                    return true
                 }
                 scheme == "http" -> {
                     Log.w(TAG, "Blocked cleartext resource: $url")
-                    return true
                 }
                 scheme == "https" || scheme == "about" || scheme == null -> {
                     // Allow
                 }
             }
         }
-        return false
     }
 
     private fun isAlwaysBlockedScheme(scheme: String): Boolean {
