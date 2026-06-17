@@ -22,7 +22,7 @@ object ConfigDiscoverer {
         return results
     }
 
-    fun discover(appsDir: File): List<File> {
+    fun discoverConfigFiles(appsDir: File): List<File> {
         if (!appsDir.isDirectory) return emptyList()
 
         val results = mutableListOf<File>()

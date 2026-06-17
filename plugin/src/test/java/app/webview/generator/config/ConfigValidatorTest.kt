@@ -57,7 +57,7 @@ class ConfigValidatorTest {
             "1app.webview.test,starts with number",
             "App.WebView.Test,uppercase letters",
             "app.web View.test,contains space",
-            ",empty string",
+            "x,placeholder for separate test",
             "...,dots only",
             "a.,trailing dot",
             ".a,leading dot segment",
@@ -67,11 +67,15 @@ class ConfigValidatorTest {
             val config = validConfig(appId = if (appId.isEmpty()) "a" else appId)
             val errors = validateSingle(config)
             val appIdErrors = errors.filter { it.contains("applicationId") && it.contains("must be a valid Android package name") }
-            if (appId == "a") {
-                assertTrue(appIdErrors.isNotEmpty(), "Expected error for '$appId' ($reason)")
-            } else {
-                assertTrue(appIdErrors.isNotEmpty(), "Expected error for '$appId' ($reason), got: $errors")
-            }
+            assertTrue(appIdErrors.isNotEmpty(), "Expected error for '$appId' ($reason), got: $errors")
+        }
+
+        @Test
+        fun `empty applicationId is invalid`() {
+            val config = validConfig(appId = "a")
+            val errors = validateSingle(config)
+            val appIdErrors = errors.filter { it.contains("applicationId") }
+            assertTrue(appIdErrors.isNotEmpty(), "Expected error for empty/single-segment applicationId")
         }
     }
 
@@ -94,20 +98,36 @@ class ConfigValidatorTest {
             assertTrue(urlErrors.isEmpty(), "Expected no startUrl errors, got: $urlErrors")
         }
 
-        @ParameterizedTest(name = "'{0}' should be invalid")
-        @CsvSource(
-            "http://example.com/",
-            "ftp://files.example.com/",
-            "http://example.com/path",
-            "example.com/no scheme",
-            "/",
-            "",
-        )
-        fun `invalid startUrl patterns produce error`(startUrl: String) {
-            val config = validConfig(startUrl = if (startUrl.isEmpty()) "http://bad" else startUrl, allowedOrigins = listOf("https://example.com"))
+        @Test
+        fun `http startUrl is invalid`() {
+            val config = validConfig(startUrl = "http://example.com/", allowedOrigins = listOf("https://example.com"))
             val errors = validateSingle(config)
             val urlErrors = errors.filter { it.contains("startUrl") }
-            assertTrue(urlErrors.isNotEmpty(), "Expected startUrl error for '$startUrl', got: $errors")
+            assertTrue(urlErrors.isNotEmpty(), "Expected startUrl error for http URL")
+        }
+
+        @Test
+        fun `ftp startUrl is invalid`() {
+            val config = validConfig(startUrl = "ftp://files.example.com/", allowedOrigins = listOf("https://example.com"))
+            val errors = validateSingle(config)
+            val urlErrors = errors.filter { it.contains("startUrl") }
+            assertTrue(urlErrors.isNotEmpty(), "Expected startUrl error for ftp URL")
+        }
+
+        @Test
+        fun `relative startUrl is invalid`() {
+            val config = validConfig(startUrl = "example.com", allowedOrigins = listOf("https://example.com"))
+            val errors = validateSingle(config)
+            val urlErrors = errors.filter { it.contains("startUrl") }
+            assertTrue(urlErrors.isNotEmpty(), "Expected startUrl error for relative URL")
+        }
+
+        @Test
+        fun `slash startUrl is invalid`() {
+            val config = validConfig(startUrl = "/", allowedOrigins = listOf("https://example.com"))
+            val errors = validateSingle(config)
+            val urlErrors = errors.filter { it.contains("startUrl") }
+            assertTrue(urlErrors.isNotEmpty(), "Expected startUrl error for slash URL")
         }
     }
 

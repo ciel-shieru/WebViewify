@@ -75,6 +75,7 @@ dependencies {
     testImplementation(libs.junit5.vintage)
     testImplementation(libs.mockito.core)
     testImplementation(libs.mockito.kotlin)
+    testImplementation(libs.kotlin.test)
 
     // Instrumentation tests
     androidTestImplementation(libs.androidx.test.runner)

@@ -39,6 +39,11 @@ dependencies {
     api(libs.snakeyaml)
     implementation(gradleApi())
     implementation("org.jetbrains.kotlin:kotlin-stdlib")
+
+    testImplementation(libs.junit5.jupiter)
+    testImplementation(libs.mockito.core)
+    testImplementation(libs.mockito.kotlin)
+    testImplementation(libs.kotlin.test)
 }
 
 publishing {
@@ -53,3 +58,8 @@ publishing {
         mavenLocal()
     }
 }
+
+tasks.withType<Test> {
+    useJUnitPlatform()
+}
+

@@ -1,29 +1,27 @@
 package app.webview.generator.config
 
 import org.yaml.snakeyaml.Yaml
-import org.yaml.snakeyaml.constructor.Constructor
 import java.io.File
 import java.io.Reader
-import java.util.Map
 
 object ConfigParser {
 
     fun parse(file: File): WebViewAppConfig {
-        val yaml = Yaml(Constructor(Map::class.java))
-        val root = yaml.load<File>(file) as? Map<*, *>
+        val yaml = Yaml()
+        val root = yaml.load(file.reader()) as? Map<*, *>
             ?: throw IllegalArgumentException("Config file is empty or not a mapping: ${file.path}")
         return parseConfig(root)
     }
 
     fun parse(reader: Reader): WebViewAppConfig {
-        val yaml = Yaml(Constructor(Map::class.java))
+        val yaml = Yaml()
         val root = yaml.load(reader) as? Map<*, *>
             ?: throw IllegalArgumentException("Config is empty or not a mapping")
         return parseConfig(root)
     }
 
     fun parse(content: String): WebViewAppConfig {
-        val yaml = Yaml(Constructor(Map::class.java))
+        val yaml = Yaml()
         val root = yaml.load(content) as? Map<*, *>
             ?: throw IllegalArgumentException("Config is empty or not a mapping")
         return parseConfig(root)
