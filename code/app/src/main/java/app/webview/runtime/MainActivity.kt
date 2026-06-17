@@ -4,14 +4,16 @@ import app.webview.runtime.R
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import app.webview.WebViewHardening
+import app.webview.cookie.CookiePolicy
 import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
+import app.webview.security.UntrustedOriginHandler
 import com.google.android.material.snackbar.Snackbar
 
 class MainActivity : AppCompatActivity() {
@@ -24,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
+    private lateinit var untrustedOriginHandler: UntrustedOriginHandler
     private val webViewState = Bundle()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,11 +35,14 @@ class MainActivity : AppCompatActivity() {
 
         originAllowlist = OriginAllowlist.getInstance(this)
         safeBrowsingHelper = SafeBrowsingHelper()
+        untrustedOriginHandler = UntrustedOriginHandler(this)
 
         webView = createWebView()
         setContentView(webView)
 
-        applyHardeningSettings(webView.settings)
+        WebViewHardening.applyHardening(webView)
+        CookiePolicy(webView).applyDefaults()
+
         setupWebViewClients()
         safeBrowsingHelper.enable(webView)
         webChromeClient.onActivityResumed()
@@ -97,25 +103,6 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-        }
-    }
-
-    private fun applyHardeningSettings(settings: WebSettings) {
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.databaseEnabled = true
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
-        settings.allowFileAccessFromFileURLs = false
-        settings.allowUniversalAccessFromFileURLs = false
-        settings.javaScriptCanOpenWindowsAutomatically = false
-        settings.setSupportMultipleWindows(false)
-        settings.mediaPlaybackRequiresUserGesture = true
-
-        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            WebView.setWebContentsDebuggingEnabled(true)
         }
     }
 
