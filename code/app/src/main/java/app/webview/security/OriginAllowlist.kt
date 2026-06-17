@@ -3,7 +3,6 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
-import java.net.URL
 
 class OriginAllowlist private constructor(private val context: Context) {
 
@@ -102,7 +101,7 @@ class OriginAllowlist private constructor(private val context: Context) {
 
         return if (normalizedPattern.startsWith("*.")) {
             val wildcardDomain = normalizedPattern.substring(2)
-            host == wildcardDomain || host.endsWith(".$wildcardDomain")
+            host.endsWith(".$wildcardDomain")
         } else {
             host == normalizedPattern
         }

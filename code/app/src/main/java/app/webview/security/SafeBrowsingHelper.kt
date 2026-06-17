@@ -2,7 +2,6 @@ package app.webview.security
 
 import android.util.Log
 import android.webkit.WebView
-import android.webkit.WebViewClient
 
 class SafeBrowsingHelper {
 

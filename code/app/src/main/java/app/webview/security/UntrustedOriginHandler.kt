@@ -1,11 +1,10 @@
 package app.webview.security
 
+import android.app.AlertDialog
 import android.content.Context
-import android.content.DialogInterface
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
-import androidx.appcompat.app.AlertDialog
-import java.net.URL
 
 class UntrustedOriginHandler(
     private val context: Context
@@ -13,6 +12,8 @@ class UntrustedOriginHandler(
 
     companion object {
         private const val TAG = "UntrustedOriginHandler"
+        private const val ACTION_BROWSER = "browser"
+        private const val ACTION_BLOCK = "block"
     }
 
     private val rememberedOrigins = mutableMapOf<String, String>()
@@ -24,21 +25,46 @@ class UntrustedOriginHandler(
             return
         }
 
-        if (isOriginRemembered(origin)) {
-            val action = rememberedOrigins[origin]
+        val action = rememberedOrigins[origin]
+        if (action != null) {
             when (action) {
                 ACTION_BROWSER -> {
-                    onComplete(getBrowserIntentUrl(url))
+                    onComplete(url)
                 }
                 ACTION_BLOCK -> {
-                    Log.d(TAG, "Blocking remembered untrusted origin: $origin")
                     onComplete(null)
                 }
             }
             return
         }
 
-        showUntrustedOriginDialog(url, origin, onComplete)
+        val host = Uri.parse(url).host ?: origin
+        val positiveCallback: () -> Unit = {
+            rememberedOrigins[origin] = ACTION_BROWSER
+            onComplete(url)
+        }
+        val negativeCallback: () -> Unit = {
+            rememberedOrigins[origin] = ACTION_BLOCK
+            onComplete(null)
+        }
+
+        AlertDialog.Builder(context)
+            .setTitle("Untrusted origin")
+            .setMessage("This page is from: $host\n\nHow would you like to proceed?")
+            .setPositiveButton("Open in browser (remember)") { _, _ ->
+                positiveCallback()
+            }
+            .setNegativeButton("Block (remember)") { _, _ ->
+                negativeCallback()
+            }
+            .setNeutralButton("Cancel") { _, _ ->
+                onComplete(null)
+            }
+            .setCancelable(true)
+            .setOnCancelListener {
+                onComplete(null)
+            }
+            .show()
     }
 
     fun isOriginRemembered(url: String): Boolean {
@@ -48,11 +74,23 @@ class UntrustedOriginHandler(
 
     fun rememberOrigin(url: String, action: String) {
         val origin = extractOrigin(url) ?: return
-        rememberedOrigins[origin] = action
+        rememberedOrigins[origin] = if (action == ACTION_BROWSER || action == ACTION_BLOCK) action else ACTION_BLOCK
     }
 
     fun clearRememberedOrigins() {
         rememberedOrigins.clear()
+    }
+
+    fun openInBrowser(url: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to open URL in browser", e)
+            false
+        }
     }
 
     private fun extractOrigin(urlString: String): String? {
@@ -74,49 +112,5 @@ class UntrustedOriginHandler(
             Log.w(TAG, "Error extracting origin from URL: $urlString", e)
             null
         }
-    }
-
-    private fun getBrowserIntentUrl(url: String): String {
-        return url
-    }
-
-    private fun showUntrustedOriginDialog(
-        url: String,
-        origin: String,
-        onComplete: (String?) -> Unit
-    ) {
-        try {
-            val host = Uri.parse(url).host ?: origin
-
-            AlertDialog.Builder(context)
-                .setTitle("Untrusted origin")
-                .setMessage("This content is from an untrusted origin: $host\n\nHow would you like to proceed?")
-                .setPositiveButton("Open in browser") { _, _ ->
-                    rememberOrigin(url, ACTION_BROWSER)
-                    onComplete(getBrowserIntentUrl(url))
-                }
-                .setNegativeButton("Block") { _, _ ->
-                    rememberOrigin(url, ACTION_BLOCK)
-                    onComplete(null)
-                }
-                .setNeutralButton("Don't remember") { _, _ ->
-                    rememberOrigin(url, ACTION_DONT_REMEMBER)
-                    onComplete(null)
-                }
-                .setCancelable(true)
-                .setOnCancelListener {
-                    onComplete(null)
-                }
-                .show()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error showing untrusted origin dialog", e)
-            onComplete(null)
-        }
-    }
-
-    private companion object {
-        const val ACTION_BROWSER = "browser"
-        const val ACTION_BLOCK = "block"
-        const val ACTION_DONT_REMEMBER = "dont_remember"
     }
 }

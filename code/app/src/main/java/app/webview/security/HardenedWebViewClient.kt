@@ -2,11 +2,8 @@ package app.webview.security
 
 import android.content.Context
 import android.util.Log
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.annotation.VisibleForTesting
 import com.google.android.material.snackbar.Snackbar
 
 class HardenedWebViewClient(

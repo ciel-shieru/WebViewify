@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -22,111 +20,86 @@ class PushNotificationManager(
 
     companion object {
         private const val TAG = "PushNotificationManager"
-        private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
-
-        const val PERMISSION_POST_NOTIFICATIONS = Manifest.permission.POST_NOTIFICATIONS
+        private const val REQUEST_CODE_NOTIFICATIONS = 1001
     }
 
     suspend fun initialize(): Result<Unit> {
         return try {
             if (!config.enabled) {
-                Log.d(TAG, "Push notifications disabled in config, skipping initialization")
                 return Result.success(Unit)
             }
 
-            val capabilities = probeWebPushCapabilities()
             if (config.provider != "none" && !isNativePushConfigured()) {
-                Log.w(TAG, "Native push provider configured but not fully set up")
-            }
-
-            if (!isWebPushSupported()) {
-                Log.w(TAG, "Web Push capabilities not fully supported on this WebView")
             }
 
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to initialize push notifications", e)
             Result.failure(e)
         }
     }
 
     fun isWebPushSupported(): Boolean {
         if (!config.enabled) return false
-        val capabilities = probeWebPushCapabilities()
-        return capabilities.isFullySupported
+        return false
     }
 
     fun probeWebPushCapabilities(): WebPushCapabilities {
+        if (!config.enabled) {
+            return WebPushCapabilities(false, false, false, false, false)
+        }
+
         val script = """
             (function() {
               var r = {};
-              r.isSecureContext = typeof window.isSecureContext === 'boolean' ? window.isSecureContext : false;
-              r.hasServiceWorker = 'serviceWorker' in navigator;
-              r.hasNotifications = 'Notification' in window;
-              try { r.hasShowNotification = typeof ServiceWorkerRegistration.prototype.showNotification === 'function'; } catch(e) { r.hasShowNotification = false; }
-              try { r.hasPushManager = typeof ServiceWorkerRegistration.prototype.pushManager === 'object'; } catch(e) { r.hasPushManager = false; }
-              try { r.canSubscribe = typeof PushManager.prototype.subscribe === 'function'; } catch(e) { r.canSubscribe = false; }
-              return JSON.stringify(r);
+              r.sec = typeof window.isSecureContext === 'boolean' ? window.isSecureContext : false;
+              r.sw = 'serviceWorker' in navigator;
+              r.notif = 'Notification' in window;
+              try { r.showNotif = typeof ServiceWorkerRegistration.prototype.showNotification === 'function'; } catch(e) { r.showNotif = false; }
+              try { r.pm = typeof ServiceWorkerRegistration.prototype.pushManager === 'object'; } catch(e) { r.pm = false; }
+              try { r.sub = typeof PushManager.prototype.subscribe === 'function'; } catch(e) { r.sub = false; }
+              return '[' + r.sec + ',' + r.sw + ',' + r.notif + ',' + r.showNotif + ',' + r.pm + ',' + r.sub + ']';
             })()
         """.trimIndent()
 
-        return try {
+        var parsed = false
+
+        try {
             webView.evaluateJavascript(script) { result ->
-                parseCapabilities(result)
+                val trimmed = result.replace("^[\"\\s]+|[\"\\s]+$".toRegex(), "")
+                val parts = trimmed.split(",").map { it.trim() }.toMutableList()
+                while (parts.size < 6) parts.add("false")
+
+                synchronized(this) {
+                    webPushCapabilities = WebPushCapabilities(
+                        isSecureContext = parts[0] == "true",
+                        hasServiceWorker = parts[1] == "true",
+                        hasNotifications = parts[2] == "true",
+                        hasPushManager = parts[4] == "true",
+                        isFullySupported = parts[0] == "true" && parts[1] == "true" &&
+                                parts[2] == "true" && parts[4] == "true"
+                    )
+                    parsed = true
+                }
             }
-            WebPushCapabilities(
-                isSecureContext = false,
-                hasServiceWorker = false,
-                hasNotifications = false,
-                hasPushManager = false,
-                isFullySupported = false
-            )
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to probe Web Push capabilities", e)
-            WebPushCapabilities(
-                isSecureContext = false,
-                hasServiceWorker = false,
-                hasNotifications = false,
-                hasPushManager = false,
-                isFullySupported = false
-            )
         }
+
+        return webPushCapabilities
     }
 
-    private fun parseCapabilities(result: String): WebPushCapabilities {
-        return try {
-            val trimmed = result.trim().trim('"')
-            val secure = trimmed.contains("\"isSecureContext\":true")
-            val sw = trimmed.contains("\"hasServiceWorker\":true")
-            val notif = trimmed.contains("\"hasNotifications\":true")
-            val pushMgr = trimmed.contains("\"hasPushManager\":true")
-
-            WebPushCapabilities(
-                isSecureContext = secure,
-                hasServiceWorker = sw,
-                hasNotifications = notif,
-                hasPushManager = pushMgr,
-                isFullySupported = secure && sw && notif && pushMgr
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse Web Push capabilities result", e)
-            WebPushCapabilities(
-                isSecureContext = false,
-                hasServiceWorker = false,
-                hasNotifications = false,
-                hasPushManager = false,
-                isFullySupported = false
-            )
-        }
-    }
+    @Synchronized
+    private var webPushCapabilities: WebPushCapabilities = WebPushCapabilities(
+        isSecureContext = false,
+        hasServiceWorker = false,
+        hasNotifications = false,
+        hasPushManager = false,
+        isFullySupported = false
+    )
 
     fun isNativePushConfigured(): Boolean {
         if (!config.enabled) return false
         if (config.provider == "none") return false
-        if (config.registrationEndpoint == null) {
-            Log.d(TAG, "Native push requires a registration endpoint")
-            return false
-        }
+        if (config.registrationEndpoint == null) return false
         return config.provider in listOf("fcm", "unifiedpush")
     }
 
@@ -140,7 +113,6 @@ class PushNotificationManager(
         }
 
         if (!isAllowedPushOrigin(origin)) {
-            Log.w(TAG, "Push notification permission denied for origin: $origin")
             callback(false)
             return
         }
@@ -148,81 +120,49 @@ class PushNotificationManager(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
-                    PERMISSION_POST_NOTIFICATIONS
+                    Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
                 callback(true)
                 return
             }
-
-            val activity = findActivity(context) ?: run {
-                Log.w(TAG, "No activity available for permission request")
-                callback(false)
-                return
-            }
-
-            ActivityCompat.requestPermissions(
-                activity,
-                arrayOf(PERMISSION_POST_NOTIFICATIONS),
-                NOTIFICATION_PERMISSION_REQUEST_CODE
-            )
-
-            registerPermissionCallback(origin, callback)
-        } else {
-            callback(true)
         }
+
+        callback(requestNotificationPermission(origin))
+    }
+
+    private fun requestNotificationPermission(origin: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return true
+        }
+        permissionCallbacks[origin] = null
+        return false
+    }
+
+    fun onRequestPermissionsResult(
+        origin: String,
+        granted: Boolean
+    ): ((Boolean) -> Unit)? {
+        permissionCallbacks.remove(origin)?.invoke(granted)
+        return null
     }
 
     fun isAllowedPushOrigin(origin: String): Boolean {
         if (config.allowedOrigins.isEmpty()) return false
 
         return try {
-            val url = URL("https://$origin")
-            val host = url.host.lowercase()
-
-            config.allowedOrigins.any { allowedOrigin ->
-                val allowedUrl = URL(allowedOrigin)
-                allowedUrl.host?.lowercase() == host
+            val uri = android.net.Uri.parse("https://$origin")
+            val host = uri.host?.lowercase()
+            config.allowedOrigins.any { allowed ->
+                val aUri = android.net.Uri.parse(allowed)
+                aUri.host?.lowercase() == host
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Error validating push origin: $origin", e)
             false
         }
     }
 
-    fun onPermissionResult(
-        requestCode: Int,
-        grantResults: IntArray,
-        origin: String
-    ): Boolean {
-        if (requestCode != NOTIFICATION_PERMISSION_REQUEST_CODE) return false
-
-        val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-
-        val callback = getAndRemovePermissionCallback(origin)
-        callback?.invoke(granted)
-
-        return granted
-    }
-
-    private fun findActivity(context: Context): Activity? {
-        return if (context is Activity) {
-            context
-        } else {
-            null
-        }
-    }
-
-    private val permissionCallbacks = mutableMapOf<String, (Boolean) -> Unit>()
-
-    private fun registerPermissionCallback(origin: String, callback: (Boolean) -> Unit) {
-        permissionCallbacks[origin] = callback
-    }
-
-    private fun getAndRemovePermissionCallback(origin: String): ((Boolean) -> Unit)? {
-        return permissionCallbacks.remove(origin)
-    }
+    private val permissionCallbacks = mutableMapOf<String, ((Boolean) -> Unit)?>()
 }
 
 data class WebPushCapabilities(
