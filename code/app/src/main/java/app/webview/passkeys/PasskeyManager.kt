@@ -4,12 +4,10 @@ import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat as XWebSettingsCompat
 import androidx.webkit.WebViewFeature
-import app.webview.config.PasskeysConfig
+import app.webview.config.getFromAppConfigBoolean
+import app.webview.config.getFromAppConfigStringNullable
 
-class PasskeyManager(
-    private val webView: WebView,
-    private val config: PasskeysConfig
-) {
+class PasskeyManager(private val webView: WebView) {
 
     companion object {
         private const val TAG = "PasskeyManager"
@@ -57,7 +55,8 @@ class PasskeyManager(
     }
 
     private fun isConfigured(): Boolean {
-        return config.enabled && config.relyingPartyId != null
+        return getFromAppConfigBoolean("PASSKEYS_ENABLED", false) &&
+                getFromAppConfigStringNullable("PASSKEYS_RELYING_PARTY_ID") != null
     }
 
     class SupportException(message: String) : Exception(message)

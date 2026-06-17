@@ -6,24 +6,12 @@ class ManifestGenerator {
 
     fun generate(config: WebViewAppConfig): String {
         val appId = config.app.applicationId
-        val isDebug = false
 
-        val permissions = if (isDebug) {
-            """
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />""".trimIndent()
+        val permList = mapPermissions(config.permissions)
+        val permissions = if (permList.isNotEmpty()) {
+            permList.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
         } else {
-            val permList = mapPermissions(config.permissions)
-            if (permList.isNotEmpty()) {
-                permList.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
-            } else {
-                "    <uses-permission android:name=\"android.permission.INTERNET\" />"
-            }
+            "    <uses-permission android:name=\"android.permission.INTERNET\" />"
         }
 
         val appLinksBlock = if (config.appLinks.enabled && config.appLinks.hosts.isNotEmpty()) {
@@ -41,8 +29,7 @@ class ManifestGenerator {
         }
 
         return """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="$appId">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
 $permissions
 
@@ -53,8 +40,7 @@ $permissions
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="${config.app.name}"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@style/Theme.WebViewRuntime"
-        android:debuggable="$isDebug">
+        android:theme="@style/Theme.WebViewRuntime">
 
         <activity
             android:name="app.webview.runtime.MainActivity"

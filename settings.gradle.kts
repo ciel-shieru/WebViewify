@@ -3,6 +3,7 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
+        mavenLocal()
     }
 }
 
@@ -26,7 +27,10 @@ if (appsDir.isDirectory) {
         val configFile = file("${child.absolutePath}/config.yaml")
         if (!configFile.isFile) continue
         val slug = child.name
-        include("generated:$slug")
-        project(":generated:$slug").projectDir = file("generated/$slug")
+        val genDir = file("generated/$slug")
+        if (genDir.isDirectory) {
+            include("generated:$slug")
+            project(":generated:$slug").projectDir = genDir
+        }
     }
 }

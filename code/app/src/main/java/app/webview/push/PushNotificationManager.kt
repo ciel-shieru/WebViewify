@@ -1,21 +1,20 @@
 package app.webview.push
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import android.webkit.WebView
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import app.webview.config.PushNotificationsConfig
-import java.net.URL
+import app.webview.config.getFromAppConfigBoolean
+import app.webview.config.getFromAppConfigList
+import app.webview.config.getFromAppConfigString
+import app.webview.config.getFromAppConfigStringNullable
 
 class PushNotificationManager(
     private val context: Context,
-    private val webView: WebView,
-    private val config: PushNotificationsConfig
+    private val webView: WebView
 ) {
 
     companion object {
@@ -23,28 +22,22 @@ class PushNotificationManager(
         private const val REQUEST_CODE_NOTIFICATIONS = 1001
     }
 
+    private val isEnabled: Boolean
+        get() = getFromAppConfigBoolean("PUSH_NOTIFICATIONS_ENABLED", false)
+
     suspend fun initialize(): Result<Unit> {
         return try {
-            if (!config.enabled) {
-                return Result.success(Unit)
-            }
-
-            if (config.provider != "none" && !isNativePushConfigured()) {
-            }
-
+            if (!isEnabled) return Result.success(Unit)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
-    fun isWebPushSupported(): Boolean {
-        if (!config.enabled) return false
-        return false
-    }
+    fun isWebPushSupported(): Boolean = false
 
     fun probeWebPushCapabilities(): WebPushCapabilities {
-        if (!config.enabled) {
+        if (!isEnabled) {
             return WebPushCapabilities(false, false, false, false, false)
         }
 
@@ -61,8 +54,6 @@ class PushNotificationManager(
             })()
         """.trimIndent()
 
-        var parsed = false
-
         try {
             webView.evaluateJavascript(script) { result ->
                 val trimmed = result.replace("^[\"\\s]+|[\"\\s]+$".toRegex(), "")
@@ -78,7 +69,6 @@ class PushNotificationManager(
                         isFullySupported = parts[0] == "true" && parts[1] == "true" &&
                                 parts[2] == "true" && parts[4] == "true"
                     )
-                    parsed = true
                 }
             }
         } catch (e: Exception) {
@@ -97,63 +87,48 @@ class PushNotificationManager(
     )
 
     fun isNativePushConfigured(): Boolean {
-        if (!config.enabled) return false
-        if (config.provider == "none") return false
-        if (config.registrationEndpoint == null) return false
-        return config.provider in listOf("fcm", "unifiedpush")
+        val provider = getFromAppConfigString("PUSH_NOTIFICATIONS_NATIVE_PROVIDER", "none")
+        val endpoint = getFromAppConfigStringNullable("PUSH_NOTIFICATIONS_REGISTRATION_ENDPOINT")
+        return isEnabled && provider != "none" && endpoint != null
     }
 
     fun registerNotificationPermissionRequest(
         origin: String,
         callback: (Boolean) -> Unit
     ) {
-        if (!config.enabled) {
-            callback(false)
-            return
-        }
-
-        if (!isAllowedPushOrigin(origin)) {
-            callback(false)
-            return
-        }
+        if (!isEnabled) { callback(false); return }
+        if (!isAllowedPushOrigin(origin)) { callback(false); return }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
-            ) {
-                callback(true)
-                return
-            }
+            ) { callback(true); return }
         }
 
         callback(requestNotificationPermission(origin))
     }
 
     private fun requestNotificationPermission(origin: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return true
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         permissionCallbacks[origin] = null
         return false
     }
 
-    fun onRequestPermissionsResult(
-        origin: String,
-        granted: Boolean
-    ): ((Boolean) -> Unit)? {
+    fun onRequestPermissionsResult(origin: String, granted: Boolean): ((Boolean) -> Unit)? {
         permissionCallbacks.remove(origin)?.invoke(granted)
         return null
     }
 
     fun isAllowedPushOrigin(origin: String): Boolean {
-        if (config.allowedOrigins.isEmpty()) return false
+        val origins = getFromAppConfigList("PUSH_NOTIFICATIONS_ALLOWED_ORIGINS")
+        if (origins.isEmpty()) return false
 
         return try {
             val uri = android.net.Uri.parse("https://$origin")
             val host = uri.host?.lowercase()
-            config.allowedOrigins.any { allowed ->
+            origins.any { allowed ->
                 val aUri = android.net.Uri.parse(allowed)
                 aUri.host?.lowercase() == host
             }

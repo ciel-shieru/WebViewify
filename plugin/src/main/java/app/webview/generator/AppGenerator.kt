@@ -57,7 +57,7 @@ class AppGenerator(
 }
 
 android {
-    namespace = "$appId"
+    namespace = "app.webview.runtime"
     compileSdk = 35
 
     defaultConfig {
@@ -119,6 +119,9 @@ android {
             java {
                 srcDir("$javaSrcDir")
             }
+            res {
+                srcDir("$sharedResDir")
+            }
         }
     }
 
@@ -157,7 +160,8 @@ afterEvaluate {
                     slugDir.mkdirs()
                     val newName = "${appId}-" + apk.name.substringAfterLast("-")
                         .removeSuffix(".apk") + ".apk"
-                    apk.copyTo(file(slugDir, newName), overwrite = true)
+                    val targetPath = slugDir.path + "/" + newName
+                    apk.copyTo(file(targetPath), overwrite = true)
                 }
             }
         }
@@ -210,8 +214,8 @@ afterEvaluate {
             }
         }
 
-        val appLinksHosts = config.appLinks.hosts.joinToString(", ") { "\"$it\"" }
-        val pushOrigins = config.pushNotifications.allowedOrigins.joinToString(", ") { "\"$it\"" }
+        val appLinksHosts = if (config.appLinks.hosts.isEmpty()) "" else config.appLinks.hosts.joinToString(", ") { "\"$it\"" }
+        val pushOrigins = if (config.pushNotifications.allowedOrigins.isEmpty()) "" else config.pushNotifications.allowedOrigins.joinToString(", ") { "\"$it\"" }
         val pushEndpointVal = if (config.pushNotifications.registrationEndpoint != null) {
             "\"${escapeKotlin(config.pushNotifications.registrationEndpoint)}\""
         } else {
@@ -240,7 +244,7 @@ object AppConfig {
 
     const val START_URL = "${escapeKotlin(config.site.startUrl)}"
     val ALLOWED_ORIGINS = listOf($origins)
-    val ALLOWED_SCHEMES = listOf($schemes)
+    val ALLOWED_SCHEMES = setOf($schemes)
 
     val PERMISSIONS = $permissionsBlock
 
@@ -259,7 +263,7 @@ object AppConfig {
     val PUSH_NOTIFICATIONS_MODE = "${escapeKotlin(config.pushNotifications.mode)}"
     val PUSH_NOTIFICATIONS_NATIVE_PROVIDER = "${escapeKotlin(config.pushNotifications.nativeProvider)}"
     val PUSH_NOTIFICATIONS_REGISTRATION_ENDPOINT: String? = $pushEndpointVal
-    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = listOf($pushOrigins)
+    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = listOf<String>($pushOrigins)
 
     val PASSKEYS_ENABLED = ${config.passkeys.enabled}
     $relyingPartyVal
@@ -269,7 +273,7 @@ object AppConfig {
     val NATIVE_UI_OFFLINE_SCREEN = ${config.nativeUi.offlineScreen}
 
     val APPLINKS_ENABLED = ${config.appLinks.enabled}
-    val APPLINKS_HOSTS = listOf($appLinksHosts)
+    val APPLINKS_HOSTS = listOf<String>($appLinksHosts)
 
     const val SIGNING_KEY_ALIAS = "${escapeKotlin(config.signing.keyAlias ?: "")}"
 }"""
@@ -278,12 +282,37 @@ object AppConfig {
     }
 
     private fun copySharedResources(dir: File) {
-        val targetXmlDir = File(dir, "src/main/res/xml")
-        targetXmlDir.mkdirs()
+        val sourceRes = File(sourcePath, "res")
+        val targetRes = File(dir, "src/main/res")
+        if (!sourceRes.isDirectory) return
 
-        val sourceNetworkSecurity = File(sourcePath, "res/xml/network_security_config.xml")
-        if (sourceNetworkSecurity.exists()) {
-            sourceNetworkSecurity.copyTo(File(targetXmlDir, "network_security_config.xml"), overwrite = true)
+        sourceRes.listFiles()?.forEach { sourceDir ->
+            if (!sourceDir.isDirectory) return@forEach
+
+            val targetDir = File(targetRes, sourceDir.name)
+            targetDir.mkdirs()
+
+            sourceDir.listFiles()?.forEach { sourceFile ->
+                if (sourceDir.name == "values" && sourceFile.name == "strings.xml") return@forEach
+
+                if (sourceFile.isDirectory) {
+                    val childTarget = File(targetDir, sourceFile.name)
+                    childTarget.mkdirs()
+                    copyDirectory(sourceFile, childTarget)
+                } else {
+                    sourceFile.copyTo(File(targetDir, sourceFile.name), overwrite = true)
+                }
+            }
+        }
+    }
+
+    private fun copyDirectory(src: File, dst: File) {
+        src.listFiles()?.forEach { f ->
+            if (f.isDirectory) {
+                copyDirectory(f, File(dst, f.name))
+            } else {
+                f.copyTo(File(dst, f.name), overwrite = true)
+            }
         }
     }
 

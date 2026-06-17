@@ -1,5 +1,6 @@
 package app.webview.runtime
 
+import app.webview.runtime.R
 import android.content.Intent
 import android.os.Bundle
 import android.view.View

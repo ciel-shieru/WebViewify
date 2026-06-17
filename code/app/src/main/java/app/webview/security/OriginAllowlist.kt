@@ -3,6 +3,8 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import app.webview.config.getFromAppConfigList
+import app.webview.config.getFromAppConfigSet
 
 class OriginAllowlist private constructor(private val context: Context) {
 
@@ -108,24 +110,32 @@ class OriginAllowlist private constructor(private val context: Context) {
     }
 
     private fun loadAllowedOrigins(): List<String> {
-        return try {
-            val prefs = context.getSharedPreferences("webview_config", Context.MODE_PRIVATE)
-            val origins = prefs.getStringSet(ALLOWED_ORIGINS_KEY, emptySet())
-            origins?.toList() ?: emptyList()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error loading allowed origins", e)
-            emptyList()
-        }
+        return getFromAppConfigList("ALLOWED_ORIGINS")
+            ?: loadFromPrefs(ALLOWED_ORIGINS_KEY)
+            ?: emptyList()
     }
 
     private fun loadAllowedSchemes(): Set<String> {
+        return getFromAppConfigSet("ALLOWED_SCHEMES")
+            ?: loadFromPrefsSet(ALLOWED_SCHEMES_KEY)
+            ?: emptySet()
+    }
+
+    private fun loadFromPrefs(key: String): List<String>? {
         return try {
             val prefs = context.getSharedPreferences("webview_config", Context.MODE_PRIVATE)
-            val schemes = prefs.getStringSet(ALLOWED_SCHEMES_KEY, emptySet())
-            schemes ?: emptySet()
+            prefs.getStringSet(key, null)?.toList()
         } catch (e: Exception) {
-            Log.w(TAG, "Error loading allowed schemes", e)
-            emptySet()
+            null
+        }
+    }
+
+    private fun loadFromPrefsSet(key: String): Set<String>? {
+        return try {
+            val prefs = context.getSharedPreferences("webview_config", Context.MODE_PRIVATE)
+            prefs.getStringSet(key, null)
+        } catch (e: Exception) {
+            null
         }
     }
 }
