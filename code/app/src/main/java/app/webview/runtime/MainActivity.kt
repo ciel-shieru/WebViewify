@@ -15,10 +15,15 @@ import com.google.android.material.snackbar.Snackbar
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        private const val STATE_WEBVIEW = "state_webview"
+    }
+
     private lateinit var webView: WebView
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
-    private var currentUrl: String? = null
+    private lateinit var webChromeClient: HardenedWebChromeClient
+    private val webViewState = Bundle()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,8 +38,19 @@ class MainActivity : AppCompatActivity() {
         applyHardeningSettings(webView.settings)
         setupWebViewClients()
         safeBrowsingHelper.enable(webView)
+        webChromeClient.onActivityResumed()
 
         handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webChromeClient.onActivityResumed()
+    }
+
+    override fun onPause() {
+        webChromeClient.onActivityPaused()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,9 +67,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(webViewState)
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        if (::webView.isInitialized) {
+            webView.restoreState(webViewState)
+        }
+    }
+
     override fun onLowMemory() {
         super.onLowMemory()
-        webView.saveState(Bundle())
     }
 
     override fun onDestroy() {
@@ -92,17 +119,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupWebViewClients() {
-        webView.webViewClient = HardenedWebViewClient(originAllowlist, this)
-        webView.webChromeClient = HardenedWebChromeClient(originAllowlist, this)
+        val webViewClient = HardenedWebViewClient(originAllowlist, this)
+        webChromeClient = HardenedWebChromeClient(originAllowlist, this)
+        webView.webViewClient = webViewClient
+        webView.webChromeClient = webChromeClient
     }
 
     private fun handleIntent(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
             val uri = intent.data
-            if (originAllowlist.isAllowedOrigin(uri.toString())) {
-                loadUrl(uri.toString())
+            val urlString = uri.toString()
+
+            if (originAllowlist.isAllowedForNavigation(urlString)) {
+                loadUrl(urlString)
+            } else if (originAllowlist.handleExternalScheme(urlString, this)) {
+                // Handled by external app (tel:, mailto:, sms:)
             } else {
-                showBlockedUrlMessage(uri.toString())
+                showBlockedUrlMessage(urlString)
             }
         } else if (::webView.isInitialized) {
             val startUrl = resources.getString(R.string.start_url)

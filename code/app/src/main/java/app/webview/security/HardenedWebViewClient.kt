@@ -16,16 +16,16 @@ class HardenedWebViewClient(
     }
 
     private var currentUrl: String? = null
-    private var isLoading: Boolean = false
 
     fun getCurrentUrl(): String? = currentUrl
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
         val url = request.url.toString()
+        val scheme = android.net.Uri.parse(url).scheme?.lowercase() ?: ""
         Log.d(TAG, "shouldOverrideUrlLoading: $url")
 
         return when {
-            isBlockedScheme(url) -> {
+            isAlwaysBlockedScheme(scheme) -> {
                 Log.w(TAG, "Blocked scheme: $url")
                 showBlockedMessage(view, url)
                 true
@@ -37,6 +37,14 @@ class HardenedWebViewClient(
             }
             !request.isForMainFrame -> {
                 false
+            }
+            scheme in listOf("mailto", "tel", "sms") -> {
+                if (originAllowlist.handleExternalScheme(url, context)) {
+                    true
+                } else {
+                    showBlockedMessage(view, url)
+                    true
+                }
             }
             url.startsWith("about:blank") -> {
                 false
@@ -55,11 +63,44 @@ class HardenedWebViewClient(
         }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+        val scheme = android.net.Uri.parse(url).scheme?.lowercase() ?: ""
+        Log.d(TAG, "shouldOverrideUrlLoading (deprecated): $url")
+
+        return when {
+            isAlwaysBlockedScheme(scheme) -> {
+                Log.w(TAG, "Blocked scheme: $url")
+                true
+            }
+            isIntentScheme(url) -> {
+                Log.w(TAG, "Blocked intent URL: $url")
+                true
+            }
+            scheme in listOf("mailto", "tel", "sms") -> {
+                originAllowlist.handleExternalScheme(url, context)
+                true
+            }
+            url.startsWith("about:blank") -> {
+                false
+            }
+            originAllowlist.isAllowedForNavigation(url) -> {
+                false
+            }
+            originAllowlist.handleExternalScheme(url, context) -> {
+                true
+            }
+            else -> {
+                Log.w(TAG, "Untrusted origin in navigation: $url")
+                true
+            }
+        }
+    }
+
     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
         super.onPageStarted(view, url, favicon)
         if (url != null) {
             currentUrl = url
-            isLoading = true
             Log.d(TAG, "Page started: $url")
         }
     }
@@ -68,7 +109,6 @@ class HardenedWebViewClient(
         super.onPageFinished(view, url)
         if (url != null) {
             currentUrl = url
-            isLoading = false
             Log.d(TAG, "Page finished: $url")
         }
     }
@@ -84,7 +124,7 @@ class HardenedWebViewClient(
 
     override fun onReceivedHttpError(
         view: WebView,
-        request: WebResourceRequest,
+        request: android.webkit.WebResourceRequest,
         errorResponse: android.webkit.WebResourceResponse
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
@@ -133,9 +173,8 @@ class HardenedWebViewClient(
         return false
     }
 
-    private fun isBlockedScheme(url: String): Boolean {
-        val scheme = android.net.Uri.parse(url).scheme?.lowercase() ?: return false
-        return scheme in listOf("http", "file", "content", "data", "javascript", "tel", "sms", "mailto")
+    private fun isAlwaysBlockedScheme(scheme: String): Boolean {
+        return scheme in listOf("http", "file", "content", "data", "javascript")
     }
 
     private fun isIntentScheme(url: String): Boolean {

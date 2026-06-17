@@ -16,8 +16,15 @@ class HardenedWebChromeClient(
         private const val TAG = "HardenedWebChromeClient"
     }
 
-    private var currentOrigin: String? = null
     private var isActivityResumed: Boolean = false
+
+    fun onActivityResumed() {
+        isActivityResumed = true
+    }
+
+    fun onActivityPaused() {
+        isActivityResumed = false
+    }
 
     override fun onPermissionRequest(request: PermissionRequest) {
         val origin = request.origin
@@ -63,7 +70,7 @@ class HardenedWebChromeClient(
     override fun onShowFileChooser(
         webView: WebView,
         filePathCallback: ValueCallback<Array<android.net.Uri?>>,
-        fileChooserParams: WebFileChooserParams
+        fileChooserParams: android.webkit.WebChromeClient.FileChooserParams
     ): Boolean {
         val origin = webView.url?.let { android.net.Uri.parse(it).host } ?: ""
 
