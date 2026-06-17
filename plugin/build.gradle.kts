@@ -1,18 +1,55 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+
+buildscript {
+    val kotlinVersion = libs.versions.kotlin.get()
+    dependencies {
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
+    }
+}
+
 plugins {
     id("java-library")
-    kotlin("jvm") version "2.1.21"
+    id("java-gradle-plugin")
+    id("maven-publish")
 }
+
+apply(plugin = "org.jetbrains.kotlin.jvm")
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-dependencies {
-    api(libs.snakeyaml)
+extensions.configure<KotlinJvmProjectExtension> {
+    jvmToolchain {
+        languageVersion.set(JavaLanguageVersion.of(17))
+    }
 }
 
-repositories {
-    mavenCentral()
-    google()
+gradlePlugin {
+    plugins {
+        create("webviewify") {
+            id = "webviewify"
+            implementationClass = "app.webview.generator.WebViewifyPlugin"
+        }
+    }
+}
+
+dependencies {
+    api(libs.snakeyaml)
+    implementation(gradleApi())
+    implementation("org.jetbrains.kotlin:kotlin-stdlib")
+}
+
+publishing {
+    publications {
+        withType<MavenPublication>().configureEach {
+            if (name == "pluginMaven") {
+                artifactId = "webviewify-generator-plugin"
+            }
+        }
+    }
+    repositories {
+        mavenLocal()
+    }
 }
