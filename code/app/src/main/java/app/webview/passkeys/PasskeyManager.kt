@@ -1,0 +1,65 @@
+package app.webview.passkeys
+
+import android.util.Log
+import android.webkit.WebSettingsCompat
+import android.webkit.WebView
+import androidx.webkit.WebSettingsCompat as XWebSettingsCompat
+import androidx.webkit.WebViewFeature
+import app.webview.config.PasskeysConfig
+
+class PasskeyManager(
+    private val webView: WebView,
+    private val config: PasskeysConfig
+) {
+
+    companion object {
+        private const val TAG = "PasskeyManager"
+    }
+
+    suspend fun initialize(): Result<Unit> {
+        return try {
+            if (!isConfigured()) {
+                Log.d(TAG, "Passkeys not enabled in config, skipping initialization")
+                Result.success(Unit)
+            }
+
+            if (!isSupported()) {
+                Log.w(TAG, "Web authentication not supported on this WebView build")
+                return Result.failure(SupportException("WEB_AUTHENTICATION feature not supported"))
+            }
+
+            XWebSettingsCompat.setWebAuthenticationSupport(
+                webView.settings,
+                XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+            )
+            Log.d(TAG, "Web authentication support enabled for app")
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initialize passkey support", e)
+            Result.failure(e)
+        }
+    }
+
+    fun isSupported(): Boolean {
+        return WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)
+    }
+
+    fun setupWebView(webView: WebView) {
+        if (!isConfigured()) return
+        if (!isSupported()) {
+            Log.w(TAG, "Web authentication not supported; website will fall back to normal auth")
+            return
+        }
+
+        XWebSettingsCompat.setWebAuthenticationSupport(
+            webView.settings,
+            XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+        )
+    }
+
+    private fun isConfigured(): Boolean {
+        return config.enabled && config.relyingPartyId != null
+    }
+
+    class SupportException(message: String) : Exception(message)
+}
