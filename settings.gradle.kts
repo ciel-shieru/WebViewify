@@ -28,9 +28,65 @@ if (appsDir.isDirectory) {
         if (!configFile.isFile) continue
         val slug = child.name
         val genDir = file("generated/$slug")
-        if (genDir.isDirectory) {
-            include("generated:$slug")
-            project(":generated:$slug").projectDir = genDir
+
+        include("generated:$slug")
+        project(":generated:$slug").projectDir = genDir
+
+        if (!genDir.isDirectory) {
+            genDir.mkdirs()
+            bootstrapGeneratedBuildFile(genDir, slug)
         }
     }
+}
+
+fun bootstrapGeneratedBuildFile(dir: File, slug: String) {
+    dir.toPath().resolve("build.gradle.kts").toFile().writeText("""
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+tasks.configureEach {
+    if (name !in listOf("generateWebViewApps", "pluginJar")) {
+        dependsOn(":generateWebViewApps")
+    }
+}
+
+android {
+    namespace = "app.webview.runtime"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.webview.$slug"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isDebuggable = false
+        }
+        getByName("debug") {
+            isDebuggable = true
+            applicationIdSuffix = ".debug"
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.material)
+    implementation(libs.androidx.webkit)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+}
+""".trimIndent() + "\n")
 }
