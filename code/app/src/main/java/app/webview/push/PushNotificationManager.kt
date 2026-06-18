@@ -123,7 +123,7 @@ class PushNotificationManager(
 
     fun isAllowedPushOrigin(origin: String): Boolean {
         val origins = getFromAppConfigList("PUSH_NOTIFICATIONS_ALLOWED_ORIGINS")
-        if (origins.isEmpty()) return false
+        if (origins.isNullOrEmpty()) return false
 
         return try {
             val uri = android.net.Uri.parse("https://$origin")

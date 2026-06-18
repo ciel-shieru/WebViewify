@@ -30,29 +30,25 @@ fun getFromAppConfigStringNullable(fieldName: String): String? {
     }
 }
 
-fun getFromAppConfigList(fieldName: String): List<String> {
+fun getFromAppConfigList(fieldName: String): List<String>? {
     return try {
         val v = fieldFromAppConfig(fieldName)
         if (v is Collection<*> && v.isNotEmpty()) {
             v.map { it.toString() }
-        } else {
-            emptyList()
-        }
+        } else null
     } catch (e: Exception) {
-        emptyList()
+        null
     }
 }
 
-fun getFromAppConfigSet(fieldName: String): Set<String> {
+fun getFromAppConfigSet(fieldName: String): Set<String>? {
     return try {
         val v = fieldFromAppConfig(fieldName)
         if (v is Collection<*> && v.isNotEmpty()) {
             v.map { it.toString() }.toSet()
-        } else {
-            emptySet()
-        }
+        } else null
     } catch (e: Exception) {
-        emptySet()
+        null
     }
 }
 

@@ -34,12 +34,18 @@ object WebViewHardening {
         WebView.setWebContentsDebuggingEnabled(isDebug)
     }
 
+    @Suppress("DEPRECATION")
     fun disableWebViewForNonWebViewProcess() {
-        WebView.disableWebView()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            WebView.disableWebView()
+        }
     }
 
+    @Suppress("DEPRECATION")
     fun applyDataDirectorySuffix(suffix: String) {
-        WebView.setDataDirectorySuffix(suffix)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            WebView.setDataDirectorySuffix(suffix)
+        }
     }
 
     private fun getMixedContentMode(): Int {

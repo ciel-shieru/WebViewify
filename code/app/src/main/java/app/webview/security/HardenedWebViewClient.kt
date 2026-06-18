@@ -6,6 +6,16 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.android.material.snackbar.Snackbar
 
+internal fun extractScheme(url: String): String? {
+    val colonIndex = url.indexOf(':')
+    val schemePart = if (colonIndex > 0) url.substring(0, colonIndex) else return null
+    return if (schemePart.firstOrNull()?.isLetter() == true && schemePart.all { it.isLetterOrDigit() || it in "+-." }) {
+        schemePart
+    } else {
+        null
+    }
+}
+
 open class HardenedWebViewClient(
     private val originAllowlist: OriginAllowlist,
     private val context: Context
@@ -21,7 +31,7 @@ open class HardenedWebViewClient(
 
     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
         val url = request.url.toString()
-        val scheme = android.net.Uri.parse(url).scheme?.lowercase() ?: ""
+        val scheme = extractScheme(url)?.lowercase() ?: ""
         Log.d(TAG, "shouldOverrideUrlLoading: $url")
 
         return when {
@@ -65,7 +75,7 @@ open class HardenedWebViewClient(
 
     @Deprecated("Deprecated in Java")
     override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-        val scheme = android.net.Uri.parse(url).scheme?.lowercase() ?: ""
+        val scheme = extractScheme(url)?.lowercase() ?: ""
         Log.d(TAG, "shouldOverrideUrlLoading (deprecated): $url")
 
         return when {
@@ -155,7 +165,7 @@ open class HardenedWebViewClient(
 
     override fun onLoadResource(view: WebView, url: String?) {
         if (url != null) {
-            val scheme = android.net.Uri.parse(url).scheme?.lowercase()
+            val scheme = extractScheme(url)?.lowercase()
             when {
                 scheme in listOf("file", "content", "data", "javascript", "intent") -> {
                     Log.w(TAG, "Blocked resource scheme: $scheme")
@@ -178,7 +188,7 @@ open class HardenedWebViewClient(
         return url.startsWith("intent://")
     }
 
-    private fun showBlockedMessage(view: WebView, url: String) {
+    open fun showBlockedMessage(view: WebView, url: String) {
         Snackbar.make(view, "Blocked: $url", Snackbar.LENGTH_LONG).show()
     }
 }

@@ -3,10 +3,26 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigSet
 
-class OriginAllowlist private constructor(private val context: Context) {
+internal fun extractHost(url: String): String? {
+    var remaining = url
+    val schemeEnd = remaining.indexOf("://")
+    if (schemeEnd >= 0) {
+        remaining = remaining.substring(schemeEnd + 3)
+    }
+    val authorityEnd = remaining.indexOfFirst { it == '/' || it == '?' || it == '#' }
+    var authority = if (authorityEnd >= 0) remaining.substring(0, authorityEnd) else remaining
+    val atIndex = authority.indexOf('@')
+    if (atIndex >= 0) authority = authority.substring(atIndex + 1)
+    val colonIndex = authority.indexOf(':')
+    val host = if (colonIndex >= 0) authority.substring(0, colonIndex) else authority
+    return host.ifEmpty { null }
+}
+
+class OriginAllowlist internal constructor(private val context: Context) {
 
     companion object {
         private const val TAG = "OriginAllowlist"
@@ -15,6 +31,12 @@ class OriginAllowlist private constructor(private val context: Context) {
 
         @Volatile
         private var instance: OriginAllowlist? = null
+
+        @JvmStatic
+        @VisibleForTesting
+        internal fun resetInstance() {
+            synchronized(this) { instance = null }
+        }
 
         fun getInstance(context: Context): OriginAllowlist {
             return instance ?: synchronized(this) {
@@ -30,20 +52,19 @@ class OriginAllowlist private constructor(private val context: Context) {
         if (urlString.isBlank()) return false
 
         return try {
-            val uri = Uri.parse(urlString)
-            val scheme = uri.scheme?.lowercase() ?: return false
+            val scheme = extractScheme(urlString)?.lowercase() ?: return false
 
             when {
                 scheme == "https" -> {
-                    val host = uri.host?.lowercase() ?: return false
+                    val host = extractHost(urlString)?.lowercase() ?: return false
                     isHostAllowed(host)
                 }
-                scheme == "about" && uri.host == "blank" -> true
+                urlString == "about:blank" -> true
                 scheme in allowedSchemes -> true
                 else -> false
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Error parsing URL: $urlString", e)
+            try { Log.w(TAG, "Error parsing URL: $urlString", e) } catch (_: Exception) {}
             false
         }
     }
@@ -52,12 +73,11 @@ class OriginAllowlist private constructor(private val context: Context) {
         if (!isAllowedOrigin(urlString)) return false
 
         return try {
-            val uri = Uri.parse(urlString)
-            val scheme = uri.scheme?.lowercase() ?: return false
+            val scheme = extractScheme(urlString)?.lowercase() ?: return false
 
             when {
                 scheme == "https" -> true
-                scheme == "about" && uri.host == "blank" -> true
+                urlString == "about:blank" -> true
                 else -> false
             }
         } catch (e: Exception) {
@@ -66,14 +86,14 @@ class OriginAllowlist private constructor(private val context: Context) {
     }
 
     fun handleExternalScheme(urlString: String, context: Context): Boolean {
-        val uri = Uri.parse(urlString)
-        val scheme = uri.scheme?.lowercase() ?: return false
+        val scheme = extractScheme(urlString)?.lowercase() ?: return false
 
         if (scheme !in allowedSchemes) {
             Log.w(TAG, "Scheme not in allowlist: $scheme")
             return false
         }
 
+        val uri = Uri.parse(urlString)
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -91,7 +111,7 @@ class OriginAllowlist private constructor(private val context: Context) {
 
     private fun isHostAllowed(host: String): Boolean {
         for (allowedOrigin in allowedOrigins) {
-            val pattern = Uri.parse(allowedOrigin).host?.lowercase() ?: allowedOrigin
+            val pattern = allowedOrigin.trim().lowercase()
             if (matchesHostname(host, pattern)) {
                 return true
             }
@@ -125,7 +145,7 @@ class OriginAllowlist private constructor(private val context: Context) {
     private fun loadFromPrefs(key: String): List<String>? {
         return try {
             val prefs = context.getSharedPreferences("webview_config", Context.MODE_PRIVATE)
-            prefs.getStringSet(key, null)?.toList()
+            prefs.getStringSet(key, emptySet())?.toList()
         } catch (e: Exception) {
             null
         }
@@ -134,7 +154,7 @@ class OriginAllowlist private constructor(private val context: Context) {
     private fun loadFromPrefsSet(key: String): Set<String>? {
         return try {
             val prefs = context.getSharedPreferences("webview_config", Context.MODE_PRIVATE)
-            prefs.getStringSet(key, null)
+            prefs.getStringSet(key, emptySet())
         } catch (e: Exception) {
             null
         }

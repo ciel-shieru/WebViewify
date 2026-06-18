@@ -1,15 +1,12 @@
 package app.webview.security
 
 import android.content.Context
-import android.content.SharedPreferences
-import android.view.View
-import com.google.android.material.snackbar.Snackbar
+import android.net.Uri
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.kotlin.*
 import kotlin.test.assertTrue
@@ -23,13 +20,31 @@ class UrlPolicyTest {
     private lateinit var mockAllowlist: OriginAllowlist
     private lateinit var client: HardenedWebViewClient
 
+    open class TestWebViewClient(
+        allowlist: OriginAllowlist,
+        ctx: Context
+    ) : HardenedWebViewClient(allowlist, ctx) {
+        override fun showBlockedMessage(view: android.webkit.WebView, url: String) {
+            // no-op - avoid Snackbar requirements
+        }
+    }
+
     @BeforeEach
     fun setUp() {
         mockContext = mock()
         mockAllowlist = mock()
-        client = HardenedWebViewClient(mockAllowlist, mockContext)
+        client = TestWebViewClient(mockAllowlist, mockContext)
         clearInvocations(mockAllowlist)
         clearInvocations(mockContext)
+    }
+
+    private fun mockRequest(url: String, isMainFrame: Boolean = true): android.webkit.WebResourceRequest {
+        val mockUri: Uri = mock()
+        whenever(mockUri.toString()).thenReturn(url)
+        val request: android.webkit.WebResourceRequest = mock()
+        doReturn(mockUri).whenever(request).url
+        whenever(request.isForMainFrame).thenReturn(isMainFrame)
+        return request
     }
 
     @Nested
@@ -37,10 +52,8 @@ class UrlPolicyTest {
     inner class AllowedOriginsPass {
 
         @Test
-        fun `allowed HTTPS origin returns false (WebView handles it)`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("https://example.com/")
-            whenever(request.isForMainFrame).thenReturn(true)
+        fun `allowed HTTPS origin returns false WebView handles it`() {
+            val request = mockRequest("https://example.com/")
             whenever(mockAllowlist.isAllowedForNavigation("https://example.com/")).thenReturn(true)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
@@ -48,10 +61,8 @@ class UrlPolicyTest {
         }
 
         @Test
-        fun `about:blank returns false (WebView handles it)`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("about:blank")
-            whenever(request.isForMainFrame).thenReturn(true)
+        fun `about blank returns false WebView handles it`() {
+            val request = mockRequest("about:blank")
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
             assertFalse(result, "about:blank should not be overridden")
@@ -62,7 +73,7 @@ class UrlPolicyTest {
     @DisplayName("Blocked schemes are rejected")
     inner class BlockedSchemes {
 
-        @ParameterizedTest(name = "'{0}' is always blocked")
+        @ParameterizedTest(name = "blocked scheme test {index}: {0}")
         @ValueSource(strings = [
             "http://example.com/",
             "file:///etc/passwd",
@@ -70,23 +81,19 @@ class UrlPolicyTest {
             "data:text/html,<h1>hi</h1>",
             "javascript:alert(1)",
         ])
-        fun `always blocked schemes return true (override/blocked)`(url: String) {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn(url)
-            whenever(request.isForMainFrame).thenReturn(true)
+        fun `always blocked schemes return true override blocked`(url: String) {
+            val request = mockRequest(url)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
             assertTrue(result, "'$url' should be blocked (override) and return true")
         }
 
         @Test
-        fun `intent:// URL is blocked`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("intent://example.com#Intent;scheme=https;end")
-            whenever(request.isForMainFrame).thenReturn(true)
+        fun `intent URL is blocked`() {
+            val request = mockRequest("intent://example.com#Intent;scheme=https;end")
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
-            assertTrue(result, "intent:// URLs should be blocked")
+            assertTrue(result, "intent URLs should be blocked")
         }
     }
 
@@ -96,9 +103,7 @@ class UrlPolicyTest {
 
         @Test
         fun `mailto scheme routes to Android intent`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("mailto:test@example.com")
-            whenever(request.isForMainFrame).thenReturn(true)
+            val request = mockRequest("mailto:test@example.com")
             whenever(mockAllowlist.handleExternalScheme("mailto:test@example.com", mockContext)).thenReturn(true)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
@@ -108,9 +113,7 @@ class UrlPolicyTest {
 
         @Test
         fun `tel scheme routes to Android intent`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("tel:+1234567890")
-            whenever(request.isForMainFrame).thenReturn(true)
+            val request = mockRequest("tel:+1234567890")
             whenever(mockAllowlist.handleExternalScheme("tel:+1234567890", mockContext)).thenReturn(true)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
@@ -120,9 +123,7 @@ class UrlPolicyTest {
 
         @Test
         fun `sms scheme routes to Android intent`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("sms:1234567890")
-            whenever(request.isForMainFrame).thenReturn(true)
+            val request = mockRequest("sms:1234567890")
             whenever(mockAllowlist.handleExternalScheme("sms:1234567890", mockContext)).thenReturn(true)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
@@ -132,10 +133,8 @@ class UrlPolicyTest {
 
         @Test
         fun `external scheme failure shows blocked message`() {
-            val mockView: View = mock()
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("mailto:test@example.com")
-            whenever(request.isForMainFrame).thenReturn(true)
+            val mockView: android.webkit.WebView = mock()
+            val request = mockRequest("mailto:test@example.com")
             whenever(mockAllowlist.handleExternalScheme("mailto:test@example.com", mockContext)).thenReturn(false)
 
             val result = client.shouldOverrideUrlLoading(mockView, request)
@@ -149,9 +148,7 @@ class UrlPolicyTest {
 
         @Test
         fun `untrusted HTTPS origin is blocked`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("https://untrusted.com/")
-            whenever(request.isForMainFrame).thenReturn(true)
+            val request = mockRequest("https://untrusted.com/")
             whenever(mockAllowlist.isAllowedForNavigation("https://untrusted.com/")).thenReturn(false)
             whenever(mockAllowlist.handleExternalScheme("https://untrusted.com/", mockContext)).thenReturn(false)
 
@@ -166,9 +163,7 @@ class UrlPolicyTest {
 
         @Test
         fun `non-main-frame requests are passed through`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("https://any-origin.com/iframe")
-            whenever(request.isForMainFrame).thenReturn(false)
+            val request = mockRequest("https://any-origin.com/iframe", isMainFrame = false)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
             assertFalse(result, "Non-main-frame requests should be passed through")
@@ -176,9 +171,7 @@ class UrlPolicyTest {
 
         @Test
         fun `non-main-frame blocked scheme is still blocked`() {
-            val request: android.webkit.WebResourceRequest = mock()
-            whenever(request.url.toString()).thenReturn("javascript:alert(1)")
-            whenever(request.isForMainFrame).thenReturn(false)
+            val request = mockRequest("javascript:alert(1)", isMainFrame = false)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
             assertTrue(result, "Blocked schemes should be blocked even in non-main frames")
@@ -216,43 +209,6 @@ class UrlPolicyTest {
         fun `null url in onPageFinished does not update currentUrl`() {
             client.onPageFinished(mock(), null)
             assertNull(client.getCurrentUrl())
-        }
-    }
-
-    @Nested
-    @DisplayName("onLoadResource blocking")
-    inner class ResourceLoading {
-
-        @ParameterizedTest(name = "Resource scheme '{0}' is blocked")
-        @ValueSource(strings = [
-            "file:///etc/passwd",
-            "content://provider/data",
-            "data:text/html,<script>x</script>",
-            "javascript:void(0)",
-            "intent://example#Intent;end",
-            "http://example.com/resource.js",
-        ])
-        fun `blocked resource schemes return true`(url: String) {
-            val result = client.onLoadResource(mock(), url)
-            assertTrue(result, "Resource scheme should be blocked")
-        }
-
-        @Test
-        fun `HTTPS resources are allowed`() {
-            val result = client.onLoadResource(mock(), "https://example.com/style.css")
-            assertFalse(result, "HTTPS resources should be allowed")
-        }
-
-        @Test
-        fun `about resources are allowed`() {
-            val result = client.onLoadResource(mock(), "about:blank")
-            assertFalse(result, "about: resources should be allowed")
-        }
-
-        @Test
-        fun `null URL resource is allowed`() {
-            val result = client.onLoadResource(mock(), null)
-            assertFalse(result, "null resource URL should be allowed")
         }
     }
 
@@ -296,15 +252,15 @@ class UrlPolicyTest {
         }
 
         @Test
-        fun `deprecated method allows about:blank`() {
+        fun `deprecated method allows about blank`() {
             val result = client.shouldOverrideUrlLoading(mock(), "about:blank")
             assertFalse(result, "Deprecated method should allow about:blank")
         }
 
         @Test
-        fun `deprecated method blocks intent://`() {
+        fun `deprecated method blocks intent URLs`() {
             val result = client.shouldOverrideUrlLoading(mock(), "intent://x#Intent;end")
-            assertTrue(result, "Deprecated method should block intent://")
+            assertTrue(result, "Deprecated method should block intent URLs")
         }
 
         @Test

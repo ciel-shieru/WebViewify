@@ -52,6 +52,10 @@ android {
             )
         }
     }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -66,6 +70,7 @@ dependencies {
     // Credential Manager (passkeys)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
+    implementation(libs.androidx.swiperefreshlayout)
 
     // Firebase Messaging (opt-in for native push)
     // implementation(libs.firebase.messaging)
@@ -76,6 +81,7 @@ dependencies {
     testImplementation(libs.mockito.core)
     testImplementation(libs.mockito.kotlin)
     testImplementation(libs.kotlin.test)
+
 
     // Instrumentation tests
     androidTestImplementation(libs.androidx.test.runner)
