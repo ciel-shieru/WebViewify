@@ -1,12 +1,12 @@
 package app.webview.runtime
 
-import app.webview.runtime.R
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
 import android.webkit.WebView
-import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import app.webview.runtime.R
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
 import app.webview.security.HardenedWebChromeClient
@@ -37,8 +37,18 @@ class MainActivity : AppCompatActivity() {
         safeBrowsingHelper = SafeBrowsingHelper()
         untrustedOriginHandler = UntrustedOriginHandler(this)
 
-        webView = createWebView()
-        setContentView(webView)
+        webView = findViewById(R.id.webview)
+
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                systemBars.left,
+                systemBars.top,
+                systemBars.right,
+                systemBars.bottom
+            )
+            insets
+        }
 
         WebViewHardening.applyHardening(webView)
         CookiePolicy(webView).applyDefaults()
@@ -94,16 +104,6 @@ class MainActivity : AppCompatActivity() {
         safeBrowsingHelper.disable(webView)
         webView.destroy()
         super.onDestroy()
-    }
-
-    private fun createWebView(): WebView {
-        return WebView(this).apply {
-            id = View.generateViewId()
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
     }
 
     private fun setupWebViewClients() {
