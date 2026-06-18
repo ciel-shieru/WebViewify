@@ -205,10 +205,10 @@ afterEvaluate {
         javaDir.mkdirs()
 
         val origins = config.site.allowedOrigins.joinToString(", ") { "\"$it\"" }
-        val schemes = config.site.allowedSchemes.joinToString(", ") { "\"$it\"" }
+        val schemes = if (config.site.allowedSchemes.isEmpty()) "" else config.site.allowedSchemes.joinToString(", ") { "\"$it\"" }
 
         val permissionsBlock = if (config.permissions.isEmpty()) {
-            "emptyList()"
+            "emptyList<String>()"
         } else {
             config.permissions.joinToString(",\n        ") { "\"${escapeKotlin(it)}\"" }.let { items ->
                 """listOf(
@@ -247,7 +247,7 @@ object AppConfig {
 
     const val START_URL = "${escapeKotlin(config.site.startUrl)}"
     val ALLOWED_ORIGINS = listOf($origins)
-    val ALLOWED_SCHEMES = setOf($schemes)
+    val ALLOWED_SCHEMES = setOf<String>($schemes)
 
     val PERMISSIONS = $permissionsBlock
 
