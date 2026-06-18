@@ -56,6 +56,12 @@ class AppGenerator(
     id("org.jetbrains.kotlin.android")
 }
 
+tasks.configureEach {
+    if (name !in listOf("generateWebViewApps", "pluginJar")) {
+        dependsOn(":generateWebViewApps")
+    }
+}
+
 android {
     namespace = "app.webview.runtime"
     compileSdk = 35
@@ -71,7 +77,7 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "")
+            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "build/signing.jks")
             storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = System.getenv("KEY_ALIAS") ?: "${config.signing.keyAlias}"
             keyPassword = System.getenv("KEY_PASSWORD")
@@ -118,9 +124,6 @@ android {
         getByName("main") {
             java {
                 srcDir("$javaSrcDir")
-            }
-            res {
-                srcDir("$sharedResDir")
             }
         }
     }

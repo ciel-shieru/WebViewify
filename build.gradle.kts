@@ -17,13 +17,6 @@ buildscript {
 
 apply(plugin = "webviewify")
 
-tasks.register("webviewifySetup") {
-    description = "Initializes WebViewify: compiles plugin JAR"
-    group = "webviewify"
+tasks.named("generateWebViewApps").configure {
     dependsOn(":plugin:jar")
-
-    doLast {
-        println("WebViewify plugin compiled.")
-        println("Next: ./gradlew generateWebViewApps")
-    }
 }
