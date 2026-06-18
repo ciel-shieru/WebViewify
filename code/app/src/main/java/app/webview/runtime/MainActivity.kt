@@ -25,6 +25,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
+    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
@@ -40,8 +41,9 @@ class MainActivity : AppCompatActivity() {
         untrustedOriginHandler = UntrustedOriginHandler(this)
 
         webView = findViewById(R.id.webview)
+        swipeRefresh = findViewById(R.id.swipe_refresh)
 
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(swipeRefresh) { view, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(
                 systemBars.left,
@@ -49,6 +51,10 @@ class MainActivity : AppCompatActivity() {
                 systemBars.right,
                 systemBars.bottom
             )
+            val layoutParams = view.layoutParams
+            val screenHeight = resources.displayMetrics.heightPixels
+            layoutParams.height = screenHeight - systemBars.top - systemBars.bottom
+            view.layoutParams = layoutParams
             insets
         }
 
@@ -117,7 +123,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val swipeRefresh = findViewById<SwipeRefreshLayout>(R.id.swipe_refresh)
         swipeRefresh.setOnRefreshListener {
             webView.reload()
         }
