@@ -121,12 +121,14 @@ class OriginAllowlist internal constructor(private val context: Context) {
 
     private fun matchesHostname(host: String, pattern: String): Boolean {
         val normalizedPattern = pattern.trim().lowercase()
+        val patternHost = extractHost(normalizedPattern) ?: normalizedPattern
 
         return if (normalizedPattern.startsWith("*.")) {
             val wildcardDomain = normalizedPattern.substring(2)
-            host.endsWith(".$wildcardDomain")
+            val wildcardHost = extractHost(wildcardDomain) ?: wildcardDomain
+            host.endsWith(".$wildcardHost")
         } else {
-            host == normalizedPattern
+            host == patternHost
         }
     }
 

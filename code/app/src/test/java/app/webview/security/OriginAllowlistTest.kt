@@ -229,6 +229,65 @@ class OriginAllowlistTest {
     }
 
     @Nested
+    @DisplayName("URL pattern matching in allowlist")
+    inner class UrlPatternMatching {
+
+        @Test
+        fun `full URL pattern matches hostname`() {
+            val allowlist = buildAllowlist(origins = listOf("https://login.microsoftonline.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+        }
+
+        @Test
+        fun `full URL pattern with HTTPS matches hostname`() {
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://example.com/"))
+        }
+
+        @Test
+        fun `full URL pattern with query params matches hostname`() {
+            val allowlist = buildAllowlist(origins = listOf("https://login.microsoftonline.com?redirect"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+        }
+
+        @Test
+        fun `hostname-only pattern matches same hostname`() {
+            val allowlist = buildAllowlist(origins = listOf("login.microsoftonline.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+        }
+
+        @Test
+        fun `wildcard pattern matches subdomain`() {
+            val allowlist = buildAllowlist(origins = listOf("*.microsoftonline.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+        }
+
+        @Test
+        fun `full URL wildcard pattern matches subdomain`() {
+            val allowlist = buildAllowlist(origins = listOf("*.https://login.microsoftonline.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
+        }
+
+        @Test
+        fun `different domains do not match`() {
+            val allowlist = buildAllowlist(origins = listOf("office.example.com"))
+            assertFalse(allowlist.isAllowedOrigin("https://gmail.com/"))
+        }
+
+        @Test
+        fun `full URL pattern with different domain does not match`() {
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
+            assertFalse(allowlist.isAllowedOrigin("https://different.com/"))
+        }
+
+        @Test
+        fun `wildcard full URL pattern does not match different domain`() {
+            val allowlist = buildAllowlist(origins = listOf("*.https://example.com"))
+            assertFalse(allowlist.isAllowedOrigin("https://different.com/"))
+        }
+    }
+
+    @Nested
     @DisplayName("getters")
     inner class Getters {
 
