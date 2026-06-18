@@ -141,6 +141,7 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
+    implementation(libs.androidx.swiperefreshlayout)
 
     testImplementation(libs.junit5.jupiter)
     testImplementation(libs.junit5.vintage)
@@ -261,6 +262,7 @@ object AppConfig {
     val WEBVIEW_SAFE_BROWSING = ${config.webView.safeBrowsing}
     val WEBVIEW_ALLOW_THIRD_PARTY_COOKIES = ${config.webView.allowThirdPartyCookies}
     val WEBVIEW_MEDIA_PLAYBACK_REQUIRES_USER_GESTURE = ${config.webView.mediaPlaybackRequiresUserGesture}
+    val WEBVIEW_ZOOM_ENABLED = ${config.webView.zoom}
 
     val PUSH_NOTIFICATIONS_ENABLED = ${config.pushNotifications.enabled}
     val PUSH_NOTIFICATIONS_MODE = "${escapeKotlin(config.pushNotifications.mode)}"

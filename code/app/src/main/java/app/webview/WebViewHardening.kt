@@ -21,6 +21,13 @@ object WebViewHardening {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)
         settings.mediaPlaybackRequiresUserGesture = getFromAppConfigBoolean("WEBVIEW_MEDIA_PLAYBACK_REQUIRES_USER_GESTURE", true)
+        val zoomEnabled = getFromAppConfigBoolean("WEBVIEW_ZOOM_ENABLED", true)
+        settings.builtInZoomControls = zoomEnabled
+        settings.displayZoomControls = false
+        if (!zoomEnabled) {
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+        }
     }
 
     fun applyDebugSettings(webView: WebView, isDebug: Boolean) {

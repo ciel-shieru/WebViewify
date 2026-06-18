@@ -91,7 +91,8 @@ class OriginAllowlist private constructor(private val context: Context) {
 
     private fun isHostAllowed(host: String): Boolean {
         for (allowedOrigin in allowedOrigins) {
-            if (matchesHostname(host, allowedOrigin)) {
+            val pattern = Uri.parse(allowedOrigin).host?.lowercase() ?: allowedOrigin
+            if (matchesHostname(host, pattern)) {
                 return true
             }
         }

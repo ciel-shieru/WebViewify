@@ -23,7 +23,8 @@ data class WebViewConfig(
     val mixedContentMode: String = "never",
     val safeBrowsing: Boolean = true,
     val allowThirdPartyCookies: Boolean = false,
-    val mediaPlaybackRequiresUserGesture: Boolean = true
+    val mediaPlaybackRequiresUserGesture: Boolean = true,
+    val zoom: Boolean = true
 )
 
 data class PushNotificationsConfig(

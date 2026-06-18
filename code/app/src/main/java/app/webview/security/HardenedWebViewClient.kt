@@ -6,7 +6,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.android.material.snackbar.Snackbar
 
-class HardenedWebViewClient(
+open class HardenedWebViewClient(
     private val originAllowlist: OriginAllowlist,
     private val context: Context
 ) : WebViewClient() {
@@ -105,7 +105,7 @@ class HardenedWebViewClient(
         }
     }
 
-    override fun onPageFinished(view: WebView, url: String?) {
+    open override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
         if (url != null) {
             currentUrl = url

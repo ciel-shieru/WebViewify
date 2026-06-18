@@ -83,7 +83,8 @@ object ConfigParser {
             mixedContentMode = castStringOrNull(map["mixedContentMode"]) ?: "never",
             safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: true,
             allowThirdPartyCookies = castBoolOrNull(map["allowThirdPartyCookies"]) ?: false,
-            mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true
+            mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true,
+            zoom = castBoolOrNull(map["zoom"]) ?: true
         )
     }
 

@@ -10,6 +10,7 @@ androidx-appcompat = "1.7.0"
 material = "1.12.0"
 androidx-webkit = "1.14.0"
 androidx-credentials = "1.6.0-beta02"
+androidx-swiperefreshlayout = "1.1.0"
 junit5 = "5.12.2"
 mockito = "5.18.0"
 androidx-test-runner = "1.6.2"
@@ -31,6 +32,9 @@ androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "a
 # AndroidX Credentials (passkeys)
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "androidx-credentials" }
 androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "androidx-credentials" }
+
+# AndroidX SwipeRefreshLayout
+androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "androidx-swiperefreshlayout" }
 
 # YAML / serialization
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

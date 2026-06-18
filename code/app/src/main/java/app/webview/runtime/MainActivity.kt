@@ -6,6 +6,8 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import app.webview.config.getFromAppConfigBoolean
 import app.webview.runtime.R
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
@@ -107,10 +109,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupWebViewClients() {
-        val webViewClient = HardenedWebViewClient(originAllowlist, this)
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
-        webView.webViewClient = webViewClient
         webView.webChromeClient = webChromeClient
+
+        if (!getFromAppConfigBoolean("NATIVE_UI_PULL_TO_REFRESH", false)) {
+            webView.webViewClient = HardenedWebViewClient(originAllowlist, this)
+            return
+        }
+
+        val swipeRefresh = findViewById<SwipeRefreshLayout>(R.id.swipe_refresh)
+        swipeRefresh.setOnRefreshListener {
+            webView.reload()
+        }
+
+        webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            if (!swipeRefresh.isRefreshing && scrollY == 0) {
+                swipeRefresh.isEnabled = true
+            }
+        }
+
+        webView.webViewClient = object : HardenedWebViewClient(
+            this@MainActivity.originAllowlist,
+            this@MainActivity
+        ) {
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                swipeRefresh.isRefreshing = false
+            }
+        }
     }
 
     private fun handleIntent(intent: Intent) {
