@@ -110,12 +110,16 @@ class OriginAllowlist internal constructor(private val context: Context) {
     fun getAllowedSchemes(): Set<String> = allowedSchemes
 
     private fun isHostAllowed(host: String): Boolean {
+        Log.d(TAG, "Checking host: $host against ${allowedOrigins.size} origins")
         for (allowedOrigin in allowedOrigins) {
             val pattern = allowedOrigin.trim().lowercase()
+            Log.d(TAG, "  Trying pattern: $pattern")
             if (matchesHostname(host, pattern)) {
+                Log.d(TAG, "    Match found!")
                 return true
             }
         }
+        Log.w(TAG, "    No match found for host: $host")
         return false
     }
 
@@ -133,9 +137,12 @@ class OriginAllowlist internal constructor(private val context: Context) {
     }
 
     private fun loadAllowedOrigins(): List<String> {
-        return getFromAppConfigList("ALLOWED_ORIGINS")
-            ?: loadFromPrefs(ALLOWED_ORIGINS_KEY)
-            ?: emptyList()
+        Log.d(TAG, "Loading allowed origins from AppConfig and prefs")
+        val fromConfig = getFromAppConfigList("ALLOWED_ORIGINS")
+        Log.d(TAG, "  From AppConfig: $fromConfig")
+        val fromPrefs = loadFromPrefs(ALLOWED_ORIGINS_KEY)
+        Log.d(TAG, "  From Prefs: $fromPrefs")
+        return fromConfig ?: fromPrefs ?: emptyList()
     }
 
     private fun loadAllowedSchemes(): Set<String> {
