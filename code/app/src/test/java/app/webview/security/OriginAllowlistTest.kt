@@ -285,6 +285,21 @@ class OriginAllowlistTest {
             val allowlist = buildAllowlist(origins = listOf("*.https://example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://different.com/"))
         }
+
+        @Test
+        fun `webapp-e redirect with query params matches allowed origin`() {
+            val allowlist = buildAllowlist(origins = listOf(
+                "https://webmail.example.com",
+                "https://login.microsoftonline.com"
+            ))
+            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/common/oauth/v2.0/authorize?client_id=blah"))
+        }
+
+        @Test
+        fun `redirect with path and query matches hostname only`() {
+            val allowlist = buildAllowlist(origins = listOf("webmail.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://webmail.example.com/mail/?query=value"))
+        }
     }
 
     @Nested

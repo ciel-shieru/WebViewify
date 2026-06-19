@@ -53,7 +53,7 @@ class MainActivity : AppCompatActivity() {
             )
             val layoutParams = view.layoutParams
             val screenHeight = resources.displayMetrics.heightPixels
-            layoutParams.height = screenHeight - systemBars.top - systemBars.bottom
+            layoutParams.height = screenHeight - systemBars.top
             view.layoutParams = layoutParams
             insets
         }
