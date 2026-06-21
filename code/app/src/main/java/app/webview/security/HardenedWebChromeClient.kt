@@ -3,10 +3,13 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.widget.FrameLayout
 
 class HardenedWebChromeClient(
     private val originAllowlist: OriginAllowlist,
@@ -18,6 +21,13 @@ class HardenedWebChromeClient(
     }
 
     private var isActivityResumed: Boolean = false
+    private var customView: View? = null
+    private var customViewCallback: CustomViewCallback? = null
+    private var webView: WebView? = null
+
+    fun onWebViewAttached(webView: WebView) {
+        this.webView = webView
+    }
 
     fun onActivityResumed() {
         isActivityResumed = true
@@ -29,7 +39,6 @@ class HardenedWebChromeClient(
 
     override fun onPermissionRequest(request: PermissionRequest) {
         val origin = request.origin.toString()
-        val resources = request.resources
 
         if (!isTrustedOrigin(origin)) {
             Log.w(TAG, "Permission denied for untrusted origin: $origin")
@@ -37,7 +46,7 @@ class HardenedWebChromeClient(
             return
         }
 
-        val allowedResources = resources.filter { resource ->
+        val allowedResources = request.resources.filter { resource ->
             isResourceAllowed(resource)
         }
 
@@ -138,6 +147,38 @@ class HardenedWebChromeClient(
         }
     }
 
+    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+        if (customView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+
+        customView = view
+        customViewCallback = callback
+
+        val activity = context as? android.app.Activity ?: return
+        val contentView = activity.window.decorView as FrameLayout
+        val rootView = contentView.getChildAt(0)
+        contentView.removeView(rootView)
+
+        contentView.addView(view)
+
+        activity.window.insetsController?.hide(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN)
+    }
+
+    override fun onHideCustomView() {
+        val activity = context as? android.app.Activity ?: return
+        val contentView = activity.window.decorView as FrameLayout
+
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+
+        contentView.removeView(customView)
+        customView = null
+
+        activity.window.insetsController?.show(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN)
+    }
+
     private fun isTrustedOrigin(origin: String): Boolean {
         return originAllowlist.isAllowedOrigin(origin) && isActivityResumed
     }
@@ -147,10 +188,8 @@ class HardenedWebChromeClient(
     }
 
     private fun showProgressBar() {
-        // Progress bar implementation would go here
     }
 
     private fun hideProgressBar() {
-        // Progress bar hide implementation would go here
     }
 }

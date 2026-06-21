@@ -43,7 +43,8 @@ data class PasskeysConfig(
 data class NativeUiConfig(
     val topBar: Boolean = false,
     val pullToRefresh: Boolean = true,
-    val offlineScreen: Boolean = true
+    val offlineScreen: Boolean = true,
+    val pipEnabled: Boolean = false
 )
 
 data class AppLinksConfig(
@@ -55,6 +56,11 @@ data class SigningConfig(
     val keyAlias: String? = null
 )
 
+data class CustomTabsConfig(
+    val enabled: Boolean = false,
+    val allowedLoginUrls: List<String> = emptyList()
+)
+
 data class WebViewAppConfig(
     val app: AppConfig,
     val site: SiteConfig,
@@ -64,5 +70,6 @@ data class WebViewAppConfig(
     val passkeys: PasskeysConfig = PasskeysConfig(),
     val nativeUi: NativeUiConfig = NativeUiConfig(),
     val appLinks: AppLinksConfig = AppLinksConfig(),
-    val signing: SigningConfig = SigningConfig()
+    val signing: SigningConfig = SigningConfig(),
+    val customTabs: CustomTabsConfig = CustomTabsConfig()
 )

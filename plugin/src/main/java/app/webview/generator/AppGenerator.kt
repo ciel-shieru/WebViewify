@@ -62,6 +62,24 @@ tasks.configureEach {
     }
 }
 
+tasks.register("cleanBeforeAssemble") {
+    description = "Cleans build outputs before assemble"
+    group = "build"
+    doLast {
+        val buildDir = file("build")
+        if (buildDir.exists()) {
+            buildDir.deleteRecursively()
+            logger.lifecycle("Cleaned build output")
+        }
+    }
+}
+
+afterEvaluate {
+    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
+}
+
+
+
 android {
     namespace = "app.webview.runtime"
     compileSdk = 35
@@ -231,6 +249,9 @@ afterEvaluate {
             "val PASSKEYS_RELYING_PARTY_ID: String? = null"
         }
 
+        val customTabsEnabledVal = config.customTabs.enabled
+        val customTabsAllowedLoginUrlsVal = if (config.customTabs.allowedLoginUrls.isEmpty()) "" else config.customTabs.allowedLoginUrls.joinToString(", ") { "\"$it\"" }
+
         val mixedContentModeExpr = when (config.webView.mixedContentMode) {
             "never" -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
             "always" -> "android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW"
@@ -276,11 +297,15 @@ object AppConfig {
     val NATIVE_UI_TOP_BAR = ${config.nativeUi.topBar}
     val NATIVE_UI_PULL_TO_REFRESH = ${config.nativeUi.pullToRefresh}
     val NATIVE_UI_OFFLINE_SCREEN = ${config.nativeUi.offlineScreen}
+    val NATIVE_UI_PIP_ENABLED = ${config.nativeUi.pipEnabled}
 
     val APPLINKS_ENABLED = ${config.appLinks.enabled}
     val APPLINKS_HOSTS = listOf<String>($appLinksHosts)
 
     const val SIGNING_KEY_ALIAS = "${escapeKotlin(config.signing.keyAlias ?: "")}"
+
+    val CUSTOM_TABS_ENABLED = $customTabsEnabledVal
+    val CUSTOM_TABS_ALLOWED_LOGIN_URLS = listOf<String>($customTabsAllowedLoginUrlsVal)
 }"""
 
         File(javaDir, "AppConfig.kt").writeText(content)

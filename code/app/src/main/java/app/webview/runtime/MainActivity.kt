@@ -2,13 +2,44 @@ package app.webview.runtime
 
 import android.content.Intent
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.webkit.WebView
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.pulltorefresh.PullRefreshIndicator
+import androidx.compose.material3.pulltorefresh.PullRefreshRefreshIndicator
+import androidx.compose.material3.pulltorefresh.pullRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import app.webview.config.getFromAppConfigBoolean
-import app.webview.runtime.R
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
 import app.webview.security.HardenedWebChromeClient
@@ -16,56 +47,52 @@ import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
 import app.webview.security.UntrustedOriginHandler
-import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
 
     companion object {
         private const val STATE_WEBVIEW = "state_webview"
     }
 
-    private lateinit var webView: WebView
-    private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
     private lateinit var untrustedOriginHandler: UntrustedOriginHandler
     private val webViewState = Bundle()
+    private var isPipEnabled = false
+    private var isPipMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
 
         originAllowlist = OriginAllowlist.getInstance(this)
         safeBrowsingHelper = SafeBrowsingHelper()
         untrustedOriginHandler = UntrustedOriginHandler(this)
+        isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
 
-        webView = findViewById(R.id.webview)
-        swipeRefresh = findViewById(R.id.swipe_refresh)
+        webChromeClient = HardenedWebChromeClient(originAllowlist, this)
+        webViewClient = HardenedWebViewClient(originAllowlist, this)
 
-        ViewCompat.setOnApplyWindowInsetsListener(swipeRefresh) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                systemBars.bottom
+        enableEdgeToEdge()
+
+        setContent {
+            WebViewComposeContent(
+                webViewClient = webViewClient,
+                webChromeClient = webChromeClient,
+                originAllowlist = originAllowlist,
+                untrustedOriginHandler = untrustedOriginHandler,
+                safeBrowsingHelper = safeBrowsingHelper,
+                webViewState = webViewState,
+                onWebViewReady = { webView ->
+                    WebViewHardening.applyHardening(webView)
+                    CookiePolicy(webView).applyDefaults()
+                    safeBrowsingHelper.enable(webView)
+                    webChromeClient.onActivityResumed()
+                    handleIntent(intent)
+                }
             )
-            val layoutParams = view.layoutParams
-            val screenHeight = resources.displayMetrics.heightPixels
-            layoutParams.height = screenHeight - systemBars.top
-            view.layoutParams = layoutParams
-            insets
         }
-
-        WebViewHardening.applyHardening(webView)
-        CookiePolicy(webView).applyDefaults()
-
-        setupWebViewClients()
-        safeBrowsingHelper.enable(webView)
-        webChromeClient.onActivityResumed()
-
-        handleIntent(intent)
     }
 
     override fun onResume() {
@@ -85,23 +112,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (webView.canGoBack()) {
-            webView.goBack()
-        } else {
+        if (isPipMode) {
             super.onBackPressed()
+        } else {
+            val webViewClient = this.webViewClient
+            if (webViewClient != null) {
+                webViewClient.handleBackNavigation()
+            } else {
+                super.onBackPressed()
+            }
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        webView.saveState(webViewState)
+        if (::webViewClient.isInitialized) {
+            webViewClient.saveState(outState)
+        }
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
         super.onRestoreInstanceState(savedInstanceState)
-        if (::webView.isInitialized) {
-            webView.restoreState(webViewState)
-        }
     }
 
     override fun onLowMemory() {
@@ -109,40 +140,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        safeBrowsingHelper.disable(webView)
-        webView.destroy()
+        safeBrowsingHelper.disable(webViewClient?.getWebView())
+        webViewClient?.getWebView()?.destroy()
         super.onDestroy()
     }
 
-    private fun setupWebViewClients() {
-        webChromeClient = HardenedWebChromeClient(originAllowlist, this)
-        webView.webChromeClient = webChromeClient
+    override fun onPictureInPictureRequested(): Boolean {
+        return isPipEnabled
+    }
 
-        if (!getFromAppConfigBoolean("NATIVE_UI_PULL_TO_REFRESH", false)) {
-            webView.webViewClient = HardenedWebViewClient(originAllowlist, this)
-            return
-        }
-
-        swipeRefresh.setOnRefreshListener {
-            webView.reload()
-        }
-
-        webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-            if (!swipeRefresh.isRefreshing && scrollY == 0) {
-                swipeRefresh.isEnabled = true
-            }
-        }
-
-        webView.webViewClient = object : HardenedWebViewClient(
-            this@MainActivity.originAllowlist,
-            this@MainActivity
-        ) {
-            override fun onPageFinished(view: WebView, url: String?) {
-                super.onPageFinished(view, url)
-                swipeRefresh.isRefreshing = false
-            }
+    override fun onPictureInPictureStateChanged(state: PictureInPictureParams) {
+        super.onPictureInPictureStateChanged(state)
+        isPipMode = state.bounds != null && state.bounds.width() < state.bounds.height()
+        if (!isPipMode) {
+            window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
+
+    private var webViewClient: HardenedWebViewClient? = null
+    private var webView: android.webkit.WebView? = null
 
     private fun handleIntent(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
@@ -152,12 +168,11 @@ class MainActivity : AppCompatActivity() {
             if (originAllowlist.isAllowedForNavigation(urlString)) {
                 loadUrl(urlString)
             } else if (originAllowlist.handleExternalScheme(urlString, this)) {
-                // Handled by external app (tel:, mailto:, sms:)
             } else {
                 showBlockedUrlMessage(urlString)
             }
-        } else if (::webView.isInitialized) {
-            val startUrl = resources.getString(R.string.start_url)
+        } else {
+            val startUrl = resources.getString(app.webview.runtime.R.string.start_url)
             if (startUrl.isNotEmpty()) {
                 loadUrl(startUrl)
             }
@@ -165,10 +180,112 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadUrl(url: String) {
-        webView.loadUrl(url)
+        webViewClient?.loadUrl(url)
     }
 
     private fun showBlockedUrlMessage(url: String) {
-        Snackbar.make(webView, "Blocked navigation to: $url", Snackbar.LENGTH_LONG).show()
+        webViewClient?.showSnackbar("Blocked navigation to: $url")
+    }
+}
+
+@Composable
+fun WebViewComposeContent(
+    webViewClient: HardenedWebViewClient,
+    webChromeClient: HardenedWebChromeClient,
+    originAllowlist: OriginAllowlist,
+    untrustedOriginHandler: UntrustedOriginHandler,
+    safeBrowsingHelper: SafeBrowsingHelper,
+    webViewState: Bundle,
+    onWebViewReady: (android.webkit.WebView) -> Unit
+) {
+    var isLoading by mutableStateOf(true)
+    var errorState by mutableStateOf<String?>(null)
+    var isRefreshing by mutableStateOf(false)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    val pullRefreshState = rememberPullRefreshState(
+        refreshing = isRefreshing,
+        onRefresh = {
+            webViewClient?.reload()
+            isRefreshing = false
+        }
+    )
+
+    LaunchedEffect(webViewClient) {
+        webViewClient.setOnLoadingStateChanged { loading, error ->
+            isLoading = loading
+            if (error != null) {
+                errorState = error
+            } else {
+                errorState = null
+            }
+        }
+        webViewClient.setOnRefreshStateChanged { refreshing ->
+            isRefreshing = refreshing
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pullRefresh(pullRefreshState)
+            .windowInsetsPadding(WindowInsetsCompat.Type.systemBars())
+    ) {
+        AndroidView(
+            factory = { context ->
+                android.webkit.WebView(context).apply {
+                    webViewClient.setWebView(this)
+                    webChromeClient.onWebViewAttached(this)
+                    onWebViewReady(this)
+                    webView = this@WebViewComposeContent.webView
+                }
+            },
+            update = { webView ->
+                webViewClient.setWebView(webView)
+                webChromeClient.onWebViewAttached(webView)
+            }
+        )
+
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        errorState?.let { error ->
+            LaunchedEffect(error) {
+                snackbarHostState.showSnackbar(error, duration = SnackbarDuration.Long)
+            }
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp)
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pullRefresh(pullRefreshState)
+        ) {
+            if (isRefreshing) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .align(androidx.compose.foundation.layout.Alignment.Center)
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("Ready")
+        }
     }
 }

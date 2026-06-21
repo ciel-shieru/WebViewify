@@ -57,6 +57,7 @@ object ConfigParser {
         val nativeUi = parseNativeUiConfig(castMapOrNull(root["nativeUi"]))
         val appLinks = parseAppLinksConfig(castMapOrNull(root["appLinks"]))
         val signing = parseSigningConfig(castMapOrNull(root["signing"]))
+        val customTabs = parseCustomTabsConfig(castMapOrNull(root["customTabs"]))
 
         return WebViewAppConfig(
             app = app,
@@ -67,7 +68,8 @@ object ConfigParser {
             passkeys = passkeys,
             nativeUi = nativeUi,
             appLinks = appLinks,
-            signing = signing
+            signing = signing,
+            customTabs = customTabs
         )
     }
 
@@ -114,7 +116,8 @@ object ConfigParser {
         return NativeUiConfig(
             topBar = castBoolOrNull(map["topBar"]) ?: false,
             pullToRefresh = castBoolOrNull(map["pullToRefresh"]) ?: true,
-            offlineScreen = castBoolOrNull(map["offlineScreen"]) ?: true
+            offlineScreen = castBoolOrNull(map["offlineScreen"]) ?: true,
+            pipEnabled = castBoolOrNull(map["pipEnabled"]) ?: false
         )
     }
 
@@ -132,6 +135,16 @@ object ConfigParser {
         if (map == null) return SigningConfig()
         return SigningConfig(
             keyAlias = castStringOrNull(map["keyAlias"])
+        )
+    }
+
+    private fun parseCustomTabsConfig(map: Map<*, *>?): CustomTabsConfig {
+        if (map == null) return CustomTabsConfig()
+        return CustomTabsConfig(
+            enabled = castBoolOrNull(map["enabled"]) ?: false,
+            allowedLoginUrls = castListOrNull(map["allowedLoginUrls"])
+                ?.map { castStringNotNull(it) }
+                ?: emptyList()
         )
     }
 

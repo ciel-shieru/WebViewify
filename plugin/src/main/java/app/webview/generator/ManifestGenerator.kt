@@ -14,6 +14,18 @@ class ManifestGenerator {
             "    <uses-permission android:name=\"android.permission.INTERNET\" />"
         }
 
+        val pipFeature = if (config.nativeUi.pipEnabled) {
+            "\n    <uses-feature android:name=\"android.software.picture_in_picture\" android:notRequired=\"true\" />"
+        } else {
+            ""
+        }
+
+        val pipActivityAttribute = if (config.nativeUi.pipEnabled) {
+            "\n            android:pictureInPictureMode=\"true\""
+        } else {
+            ""
+        }
+
         val appLinksBlock = if (config.appLinks.enabled && config.appLinks.hosts.isNotEmpty()) {
             config.appLinks.hosts.joinToString("\n") { host ->
                 """
@@ -31,7 +43,7 @@ class ManifestGenerator {
         return """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-$permissions
+$permissions$pipFeature
 
     <application
         android:allowBackup="false"
@@ -45,7 +57,7 @@ $permissions
         <activity
             android:name="app.webview.runtime.MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"$pipActivityAttribute
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
