@@ -74,14 +74,14 @@ $permissions$pipFeature
         <activity
             android:name="app.webview.runtime.MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"$pipActivityAttribute
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"$pipActivityAttribute>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 $appLinksBlock
+$appLinksBlock$customTabsBlock
         </activity>
-        $customTabsBlock
 
     </application>
 

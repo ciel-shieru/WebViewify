@@ -5,18 +5,32 @@ import java.io.File
 
 class AppGenerator(
     private val projectRoot: File,
-    private val sourcePath: File
+    private val sourcePath: File,
+    private val logger: org.gradle.api.logging.Logger
 ) {
 
     fun generate(config: WebViewAppConfig, slug: String): File {
         val generatedDir = File(projectRoot, "generated/$slug")
         val appId = config.app.applicationId
 
+        // Ensure generated directory exists
+        if (!generatedDir.exists()) {
+            generatedDir.mkdirs()
+        }
+
+        logger.lifecycle("Generating $slug: $generatedDir")
         generateBuildGradle(generatedDir, config, slug)
+        logger.lifecycle("  -> build.gradle.kts generated")
         generateStringsXml(generatedDir, config)
+        logger.lifecycle("  -> strings.xml generated")
         generateManifest(generatedDir, config)
+        logger.lifecycle("  -> AndroidManifest.xml generated")
         generateAppConfigKt(generatedDir, config)
+        logger.lifecycle("  -> AppConfig.kt generated")
         copySharedResources(generatedDir)
+        logger.lifecycle("  -> shared resources copied")
+        copySourceFiles(generatedDir)
+        logger.lifecycle("  -> source files copied")
 
         return generatedDir
     }
@@ -54,6 +68,12 @@ class AppGenerator(
         val content = """plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+repositories {
+    google()
+    mavenCentral()
 }
 
 tasks.configureEach {
@@ -83,6 +103,9 @@ afterEvaluate {
 android {
     namespace = "app.webview.runtime"
     compileSdk = 35
+    buildFeatures {
+        compose = true
+    }
 
     defaultConfig {
         applicationId = "$appId"
@@ -141,7 +164,7 @@ android {
     sourceSets {
         getByName("main") {
             java {
-                srcDir("$javaSrcDir")
+                srcDir("src/main/java")
             }
         }
     }
@@ -153,19 +176,29 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.webkit)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
-    implementation(libs.androidx.swiperefreshlayout)
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("com.google.android.material:material:1.11.0")
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 
-    testImplementation(libs.junit5.jupiter)
-    testImplementation(libs.junit5.vintage)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.test.rules)
-    androidTestImplementation(libs.androidx.test.ext.junit)
+    // Jetpack Compose BOM for version alignment
+    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.runtime:runtime")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui-viewbinding")
+    implementation("androidx.activity:activity-compose:1.8.2")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.0")
+    testImplementation("org.junit.vintage:junit-vintage-engine:5.10.0")
+    androidTestImplementation("androidx.test.runner:androidx-test-runner:1.5.0")
+    androidTestImplementation("androidx.test.rules:androidx-test-rules:1.5.0")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
 }
 
 tasks.withType<Test> {
@@ -328,7 +361,7 @@ object AppConfig {
                 if (sourceFile.isDirectory) {
                     val childTarget = File(targetDir, sourceFile.name)
                     childTarget.mkdirs()
-                    copyDirectory(sourceFile, childTarget)
+                    copyDirectoryRecursive(sourceFile, childTarget)
                 } else {
                     sourceFile.copyTo(File(targetDir, sourceFile.name), overwrite = true)
                 }
@@ -336,10 +369,23 @@ object AppConfig {
         }
     }
 
-    private fun copyDirectory(src: File, dst: File) {
+    private fun copySourceFiles(dir: File) {
+        val sourceJavaDir = projectRoot.resolve("code/app/src/main/java")
+        val targetJavaDir = File(dir, "src/main/java")
+        if (!sourceJavaDir.isDirectory) return
+
+        sourceJavaDir.listFiles()?.forEach { sourceDir ->
+            if (!sourceDir.isDirectory) return
+            val targetDir = File(targetJavaDir, sourceDir.name)
+            targetDir.mkdirs()
+            copyDirectoryRecursive(sourceDir, targetDir)
+        }
+    }
+
+    private fun copyDirectoryRecursive(src: File, dst: File) {
         src.listFiles()?.forEach { f ->
             if (f.isDirectory) {
-                copyDirectory(f, File(dst, f.name))
+                copyDirectoryRecursive(f, File(dst, f.name))
             } else {
                 f.copyTo(File(dst, f.name), overwrite = true)
             }

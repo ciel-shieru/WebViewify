@@ -80,7 +80,7 @@ class WebViewifyPlugin : Plugin<Project> {
                     throw RuntimeException("Config validation failed with ${errors.size} error(s)\n${errors.joinToString("\n")}")
                 }
 
-                val generator = AppGenerator(projectRoot, codeSourcePath)
+                val generator = AppGenerator(projectRoot, codeSourcePath, project.logger)
                 val assetlinksRoot = File(projectRoot, "build/assetlinks")
 
                 for ((slug, config) in labeled) {
