@@ -5,8 +5,9 @@ import android.os.Bundle
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.google.android.material.snackbar.Snackbar
 import androidx.compose.material3.SnackbarHostState
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 internal fun extractScheme(url: String): String? {
     val colonIndex = url.indexOf(':')
@@ -32,6 +33,8 @@ open class HardenedWebViewClient(
     val snackbarHostState = SnackbarHostState()
     private var onLoadingStateChangedListener: ((Boolean, String?) -> Unit)? = null
     private var onRefreshStateChangedListener: ((Boolean) -> Unit)? = null
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val snackbarMessages = _snackbarMessages.asSharedFlow()
 
     fun getCurrentUrl(): String? = currentUrl
 
@@ -41,13 +44,7 @@ open class HardenedWebViewClient(
 
     fun showSnackbar(message: String) {
         android.util.Log.d(TAG, "showSnackbar: $message")
-        // Use View-based Snackbar for non-coroutine context
-        val snackbar = Snackbar.make(
-            webView ?: return,
-            message,
-            Snackbar.LENGTH_LONG
-        )
-        snackbar.show()
+        _snackbarMessages.tryEmit(message)
     }
 
     fun setOnLoadingStateChanged(listener: (Boolean, String?) -> Unit) {
@@ -183,6 +180,7 @@ open class HardenedWebViewClient(
     ) {
         Log.e(TAG, "SSL error: ${error.primaryError} for ${error.url}")
         handler.cancel()
+        setOnLoadingStateChanged(loading = false, error = "SSL error: ${error.primaryError}")
     }
 
     override fun onReceivedHttpError(
@@ -192,16 +190,14 @@ open class HardenedWebViewClient(
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
         Log.w(TAG, "HTTP error: ${errorResponse.statusCode} for ${request.url}")
+        setOnLoadingStateChanged(loading = false, error = "HTTP error: ${errorResponse.statusCode}")
     }
 
     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
         Log.e(TAG, "Render process crashed")
+        setOnLoadingStateChanged(loading = false, error = "Render process crashed")
         if (detail.didCrash()) {
-            Snackbar.make(
-                view,
-                "The page crashed and will be reloaded",
-                Snackbar.LENGTH_LONG
-            ).show()
+            _snackbarMessages.tryEmit("The page crashed and will be reloaded")
         }
         return false
     }
@@ -242,6 +238,8 @@ open class HardenedWebViewClient(
     }
 
     open fun showBlockedMessage(view: WebView, url: String) {
-        Snackbar.make(view, "Blocked: $url", Snackbar.LENGTH_LONG).show()
+        val message = "Blocked: $url"
+        _snackbarMessages.tryEmit(message)
+        setOnLoadingStateChanged(loading = false, error = message)
     }
 }

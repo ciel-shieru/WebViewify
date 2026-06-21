@@ -3,6 +3,7 @@ package app.webview.runtime
 import android.content.Intent
 import android.os.Bundle
 import android.content.pm.PackageManager
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,14 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import kotlinx.coroutines.flow.collect
+
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,9 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
@@ -94,7 +92,7 @@ class MainActivity : ComponentActivity() {
                     WebViewHardening.applyHardening(webView)
                     CookiePolicy(webView).applyDefaults()
                     safeBrowsingHelper.enable(webView)
-                    webChromeClient.onActivityResumed()
+                    webChromeClient.onWebViewAttached(webView)
                     handleIntent(intent)
                 }
             )
@@ -207,23 +205,20 @@ fun WebViewComposeContent(
     webViewState: Bundle,
     onWebViewReady: (android.webkit.WebView) -> Unit
 ) {
-    val isLoading = remember { mutableStateOf(true) }
     val errorState = remember { mutableStateOf<String?>(null) }
-    val isRefreshing = remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(webViewClient) {
+    LaunchedEffect(Unit) {
         webViewClient.setOnLoadingStateChanged { loading, error ->
-            isLoading.value = loading
             if (error != null) {
                 errorState.value = error
             } else {
                 errorState.value = null
             }
         }
-        webViewClient.setOnRefreshStateChanged { refreshing ->
-            isRefreshing.value = refreshing
+        launch {
+            webViewClient.snackbarMessages.collect { message ->
+                webViewClient.snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Long)
+            }
         }
     }
 
@@ -231,58 +226,43 @@ fun WebViewComposeContent(
         modifier = Modifier
             .fillMaxSize()
     ) {
-        AndroidView(
-            factory = { context ->
-                android.webkit.WebView(context).apply {
-                    webViewClient.setWebView(this)
-                    webChromeClient.onWebViewAttached(this)
-                    onWebViewReady(this)
-                }
-            },
-            update = { webView ->
-                webViewClient.setWebView(webView)
-                webChromeClient.onWebViewAttached(webView)
-            }
-        )
-
-        if (isLoading.value) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        errorState.value?.let { error ->
-            LaunchedEffect(error) {
-                snackbarHostState.showSnackbar(error, duration = SnackbarDuration.Long)
-            }
-        }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp)
-        )
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars)
         ) {
-            if (isRefreshing.value) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                )
-            }
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    android.webkit.WebView(context).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        webViewClient.setWebView(this)
+                        webChromeClient.onWebViewAttached(this)
+                        onWebViewReady(this)
+                    }
+                },
+                update = { webView ->
+                    webViewClient.setWebView(webView)
+                    webChromeClient.onWebViewAttached(webView)
+                }
+            )
         }
+
+        SnackbarHost(
+            hostState = webViewClient.snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+        )
     }
 
-    LaunchedEffect(Unit) {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar("Ready")
+    LaunchedEffect(errorState.value) {
+        errorState.value?.let { error ->
+            webViewClient.snackbarHostState.showSnackbar(error, duration = SnackbarDuration.Long)
+            errorState.value = null
         }
     }
 }
