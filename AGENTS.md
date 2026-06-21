@@ -82,17 +82,6 @@ pushNotifications:
   mode: none   # none | web-push | native
 ```
 
-## Known Security Gaps (from ADR-0002)
-
-- **File chooser always denied** — `enableDownloads` config option never wired through.
-- **Missing wildcard host validation** — `ConfigValidator.kt` does not reject broad wildcards.
-- **Push notification validation incomplete** — no check that `pushNotifications.enabled` requires `notifications` permission.
-- **Passkey cert validation missing** — `validatePasskeysEnabled` only checks `relyingPartyId`.
-- **Hardcoded placeholder fingerprint** in `DigitalAssetLinksGenerator` (not real signing certs).
-- **Permission mapping uses URI schemes** instead of Android permission strings.
-- **Dead code**: `setDataDirectorySuffix()` and `disableWebView()` exist but are never called.
-- **Logging sensitive data** (URLs, origins) via `Log.d`/`Log.w`.
-
 ## Environment
 
 - Java 17 (configured via `.mise.toml`, `ANDROID_HOME` set to `/path/to/user/.android-sdk`)
