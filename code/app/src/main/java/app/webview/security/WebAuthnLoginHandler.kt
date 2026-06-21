@@ -2,9 +2,8 @@ package app.webview.security
 
 import android.content.Context
 import android.util.Log
-import app.webview.config.ALLOWED_ORIGINS
-import app.webview.config.CUSTOM_TABS_ALLOWED_LOGIN_URLS
-import app.webview.config.CUSTOM_TABS_ENABLED
+import app.webview.config.getFromAppConfigBoolean
+import app.webview.config.getFromAppConfigList
 import java.util.regex.Pattern
 
 class WebAuthnLoginHandler {
@@ -16,11 +15,12 @@ class WebAuthnLoginHandler {
     private val customTabsHelper = ChromeCustomTabsHelper()
 
     fun isWebAuthnUrl(url: String): Boolean {
-        if (!CUSTOM_TABS_ENABLED) {
+        if (!getFromAppConfigBoolean("CUSTOM_TABS_ENABLED", false)) {
             return false
         }
 
-        for (allowedUrl in CUSTOM_TABS_ALLOWED_LOGIN_URLS) {
+        val allowedUrls = getFromAppConfigList("CUSTOM_TABS_ALLOWED_LOGIN_URLS") ?: emptyList()
+        for (allowedUrl in allowedUrls) {
             if (url.contains(allowedUrl, ignoreCase = true)) {
                 return true
             }
@@ -30,7 +30,7 @@ class WebAuthnLoginHandler {
     }
 
     fun handleLoginUrl(url: String, context: Context) {
-        if (!CUSTOM_TABS_ENABLED) {
+        if (!getFromAppConfigBoolean("CUSTOM_TABS_ENABLED", false)) {
             Log.d(TAG, "Custom Tabs disabled - falling back to WebView")
             return
         }
@@ -46,8 +46,9 @@ class WebAuthnLoginHandler {
 
     fun isWebAuthnUrlPath(url: String): Boolean {
         val path = android.net.Uri.parse(url).path ?: ""
+        val allowedPaths = getFromAppConfigList("CUSTOM_TABS_ALLOWED_LOGIN_URLS") ?: emptyList()
 
-        for (allowedPath in CUSTOM_TABS_ALLOWED_LOGIN_URLS) {
+        for (allowedPath in allowedPaths) {
             val pattern = Pattern.compile(allowedPath.replace(".", "\\.").replace("*", ".*"), Pattern.CASE_INSENSITIVE)
             if (pattern.matcher(path).find()) {
                 return true

@@ -42,7 +42,7 @@ class ManifestGenerator {
 
         val customTabsBlock = if (config.customTabs.enabled && config.customTabs.allowedLoginUrls.isNotEmpty()) {
             config.customTabs.allowedLoginUrls.joinToString("\n") { url ->
-                val uri = android.net.Uri.parse(url)
+                val uri = java.net.URI(url)
                 val host = uri.host ?: ""
                 val path = uri.path ?: ""
                 """

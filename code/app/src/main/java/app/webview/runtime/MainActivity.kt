@@ -8,8 +8,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
@@ -22,10 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.pulltorefresh.PullRefreshIndicator
-import androidx.compose.material3.pulltorefresh.PullRefreshRefreshIndicator
-import androidx.compose.material3.pulltorefresh.pullRefresh
-import androidx.compose.material3.pulltorefresh.rememberPullRefreshState
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,12 +34,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
-import app.webview.config.CUSTOM_TABS_ALLOWED_LOGIN_URLS
-import app.webview.config.CUSTOM_TABS_ENABLED
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
@@ -86,7 +84,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             WebViewComposeContent(
-                webViewClient = webViewClient,
+                webViewClient = webViewClient!!,
                 webChromeClient = webChromeClient,
                 originAllowlist = originAllowlist,
                 untrustedOriginHandler = untrustedOriginHandler,
@@ -138,9 +136,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        if (::webViewClient.isInitialized) {
-            webViewClient.saveState(outState)
-        }
+        webViewClient?.saveState(outState)
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
@@ -152,7 +148,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        safeBrowsingHelper.disable(webViewClient?.getWebView())
+        webViewClient?.getWebView()?.let { safeBrowsingHelper.disable(it) }
         webViewClient?.getWebView()?.destroy()
         super.onDestroy()
     }
@@ -161,9 +157,8 @@ class MainActivity : ComponentActivity() {
         return isPipEnabled
     }
 
-    override fun onPictureInPictureStateChanged(state: PictureInPictureParams) {
-        super.onPictureInPictureStateChanged(state)
-        isPipMode = state.bounds != null && state.bounds.width() < state.bounds.height()
+    private fun handlePictureInPictureRectChanged(rect: android.graphics.Rect) {
+        isPipMode = rect.width() < rect.height()
         if (!isPipMode) {
             window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
         }
@@ -212,39 +207,29 @@ fun WebViewComposeContent(
     webViewState: Bundle,
     onWebViewReady: (android.webkit.WebView) -> Unit
 ) {
-    var isLoading by mutableStateOf(true)
-    var errorState by mutableStateOf<String?>(null)
-    var isRefreshing by mutableStateOf(false)
+    val isLoading = remember { mutableStateOf(true) }
+    val errorState = remember { mutableStateOf<String?>(null) }
+    val isRefreshing = remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    val pullRefreshState = rememberPullRefreshState(
-        refreshing = isRefreshing,
-        onRefresh = {
-            webViewClient?.reload()
-            isRefreshing = false
-        }
-    )
-
     LaunchedEffect(webViewClient) {
         webViewClient.setOnLoadingStateChanged { loading, error ->
-            isLoading = loading
+            isLoading.value = loading
             if (error != null) {
-                errorState = error
+                errorState.value = error
             } else {
-                errorState = null
+                errorState.value = null
             }
         }
         webViewClient.setOnRefreshStateChanged { refreshing ->
-            isRefreshing = refreshing
+            isRefreshing.value = refreshing
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pullRefresh(pullRefreshState)
-            .windowInsetsPadding(WindowInsetsCompat.Type.systemBars())
     ) {
         AndroidView(
             factory = { context ->
@@ -252,7 +237,6 @@ fun WebViewComposeContent(
                     webViewClient.setWebView(this)
                     webChromeClient.onWebViewAttached(this)
                     onWebViewReady(this)
-                    webView = this@WebViewComposeContent.webView
                 }
             },
             update = { webView ->
@@ -261,7 +245,7 @@ fun WebViewComposeContent(
             }
         )
 
-        if (isLoading) {
+        if (isLoading.value) {
             LinearProgressIndicator(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -270,7 +254,7 @@ fun WebViewComposeContent(
             )
         }
 
-        errorState?.let { error ->
+        errorState.value?.let { error ->
             LaunchedEffect(error) {
                 snackbarHostState.showSnackbar(error, duration = SnackbarDuration.Long)
             }
@@ -286,12 +270,11 @@ fun WebViewComposeContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pullRefresh(pullRefreshState)
         ) {
-            if (isRefreshing) {
+            if (isRefreshing.value) {
                 CircularProgressIndicator(
                     modifier = Modifier
-                        .align(androidx.compose.foundation.layout.Alignment.Center)
+                        .align(Alignment.Center)
                 )
             }
         }

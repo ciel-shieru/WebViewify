@@ -15,8 +15,6 @@ buildscript {
     }
 }
 
-apply(plugin = "webviewify")
-
-tasks.named("generateWebViewApps").configure {
+tasks.register("generateWebViewApps") {
     dependsOn(":plugin:jar")
 }

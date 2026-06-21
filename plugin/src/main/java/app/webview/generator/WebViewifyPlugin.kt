@@ -99,6 +99,39 @@ class WebViewifyPlugin : Plugin<Project> {
 
         project.gradle.projectsEvaluated {
             registerAggregatedTasks(project)
+            registerCleanBeforeAssemble(project)
+        }
+    }
+
+    private fun registerCleanBeforeAssemble(project: Project) {
+        val generatedSubprojects = project.subprojects.filter {
+            it.projectDir.name.startsWith("generated_")
+        }
+
+        if (generatedSubprojects.isEmpty()) {
+            return
+        }
+
+        project.tasks.register("cleanAllGeneratedApps", DefaultTask::class.java) { task ->
+            task.description = "Cleans all generated WebView app build outputs"
+            task.group = "webviewify"
+
+            task.doLast {
+                generatedSubprojects.forEach { subproject ->
+                    val buildDir = File(subproject.projectDir, "build")
+                    if (buildDir.exists()) {
+                        buildDir.deleteRecursively()
+                        project.logger.lifecycle("Cleaned build output for ${subproject.path}")
+                    }
+                }
+            }
+        }
+
+        generatedSubprojects.forEach { subproject ->
+            val assembleDebugTask = subproject.tasks.findByName("assembleDebug")
+            if (assembleDebugTask != null) {
+                assembleDebugTask.dependsOn("cleanAllGeneratedApps")
+            }
         }
     }
 
@@ -176,6 +209,16 @@ class WebViewifyPlugin : Plugin<Project> {
                     project.logger.lifecycle("Artifact: $apkName")
                     project.logger.lifecycle("Artifact: $aabName")
                     project.logger.lifecycle("AssetLinks: build/assetlinks/$appId/assetlinks.json")
+                }
+            }
+        }
+
+        project.afterEvaluate {
+            generatedSubprojects.forEach { subproject ->
+                val assembleDebugTask = subproject.tasks.findByName("assembleDebug")
+                val cleanBeforeAssembleTask = subproject.tasks.findByName("cleanBeforeAssemble")
+                if (assembleDebugTask != null && cleanBeforeAssembleTask != null) {
+                    assembleDebugTask.dependsOn(cleanBeforeAssembleTask)
                 }
             }
         }

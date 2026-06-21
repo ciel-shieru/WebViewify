@@ -1,10 +1,12 @@
 package app.webview.security
 
 import android.content.Context
+import android.os.Bundle
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.android.material.snackbar.Snackbar
+import androidx.compose.material3.SnackbarHostState
 
 internal fun extractScheme(url: String): String? {
     val colonIndex = url.indexOf(':')
@@ -26,8 +28,57 @@ open class HardenedWebViewClient(
     }
 
     private var currentUrl: String? = null
+    private var webView: WebView? = null
+    val snackbarHostState = SnackbarHostState()
+    private var onLoadingStateChangedListener: ((Boolean, String?) -> Unit)? = null
+    private var onRefreshStateChangedListener: ((Boolean) -> Unit)? = null
 
     fun getCurrentUrl(): String? = currentUrl
+
+    fun setWebView(webView: WebView) {
+        this.webView = webView
+    }
+
+    fun showSnackbar(message: String) {
+        android.util.Log.d(TAG, "showSnackbar: $message")
+        // Use View-based Snackbar for non-coroutine context
+        val snackbar = Snackbar.make(
+            webView ?: return,
+            message,
+            Snackbar.LENGTH_LONG
+        )
+        snackbar.show()
+    }
+
+    fun setOnLoadingStateChanged(listener: (Boolean, String?) -> Unit) {
+        this.onLoadingStateChangedListener = listener
+    }
+
+    fun setOnLoadingStateChanged(loading: Boolean, error: String?) {
+        onLoadingStateChangedListener?.invoke(loading, error)
+    }
+
+    fun setOnRefreshStateChanged(listener: (Boolean) -> Unit) {
+        this.onRefreshStateChangedListener = listener
+    }
+
+    fun reload() {
+        webView?.reload()
+    }
+
+    fun handleBackNavigation(): Boolean {
+        return webView?.canGoBack() == true
+    }
+
+    fun getWebView(): WebView? = webView
+
+    fun loadUrl(url: String) {
+        webView?.loadUrl(url)
+    }
+
+    fun saveState(outState: Bundle) {
+        webView?.saveState(outState)
+    }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
         val url = request.url.toString()
@@ -112,6 +163,7 @@ open class HardenedWebViewClient(
         if (url != null) {
             currentUrl = url
             Log.d(TAG, "Page started: $url")
+            setOnLoadingStateChanged(loading = true, error = null)
         }
     }
 
@@ -120,6 +172,7 @@ open class HardenedWebViewClient(
         if (url != null) {
             currentUrl = url
             Log.d(TAG, "Page finished: $url")
+            setOnLoadingStateChanged(loading = false, error = null)
         }
     }
 
