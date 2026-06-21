@@ -39,14 +39,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
+import app.webview.config.CUSTOM_TABS_ALLOWED_LOGIN_URLS
+import app.webview.config.CUSTOM_TABS_ENABLED
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
+import app.webview.security.ChromeCustomTabsHelper
 import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
 import app.webview.security.UntrustedOriginHandler
+import app.webview.security.WebAuthnLoginHandler
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -62,6 +66,8 @@ class MainActivity : ComponentActivity() {
     private val webViewState = Bundle()
     private var isPipEnabled = false
     private var isPipMode = false
+    private lateinit var webAuthnLoginHandler: WebAuthnLoginHandler
+    private lateinit var customTabsHelper: ChromeCustomTabsHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +79,8 @@ class MainActivity : ComponentActivity() {
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
         webViewClient = HardenedWebViewClient(originAllowlist, this)
+        webAuthnLoginHandler = WebAuthnLoginHandler()
+        customTabsHelper = ChromeCustomTabsHelper()
 
         enableEdgeToEdge()
 
@@ -115,6 +123,10 @@ class MainActivity : ComponentActivity() {
         if (isPipMode) {
             super.onBackPressed()
         } else {
+            val webChromeClient = this.webChromeClient
+            if (webChromeClient != null && webChromeClient.handleBackButtonFromVideo()) {
+                return
+            }
             val webViewClient = this.webViewClient
             if (webViewClient != null) {
                 webViewClient.handleBackNavigation()
@@ -165,7 +177,9 @@ class MainActivity : ComponentActivity() {
             val uri = intent.data
             val urlString = uri.toString()
 
-            if (originAllowlist.isAllowedForNavigation(urlString)) {
+            if (webAuthnLoginHandler.isWebAuthnUrl(urlString)) {
+                customTabsHelper.launchCustomTab(this, urlString, "Login", android.graphics.Color.parseColor("#1976D2"))
+            } else if (originAllowlist.isAllowedForNavigation(urlString)) {
                 loadUrl(urlString)
             } else if (originAllowlist.handleExternalScheme(urlString, this)) {
             } else {

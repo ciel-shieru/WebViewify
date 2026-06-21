@@ -23,6 +23,7 @@ class HardenedWebChromeClient(
     private var isActivityResumed: Boolean = false
     private var customView: View? = null
     private var customViewCallback: CustomViewCallback? = null
+    private var videoContainer: FrameLayout? = null
     private var webView: WebView? = null
 
     fun onWebViewAttached(webView: WebView) {
@@ -157,26 +158,54 @@ class HardenedWebChromeClient(
         customViewCallback = callback
 
         val activity = context as? android.app.Activity ?: return
-        val contentView = activity.window.decorView as FrameLayout
-        val rootView = contentView.getChildAt(0)
-        contentView.removeView(rootView)
+        val decorView = activity.window.decorView as FrameLayout
 
-        contentView.addView(view)
+        videoContainer = FrameLayout(context)
+        videoContainer?.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        videoContainer?.addView(view, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        decorView.addView(videoContainer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
 
-        activity.window.insetsController?.hide(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN)
+        decorView.findViewById<android.webkit.WebView>(android.R.id.content)?.visibility = android.view.View.GONE
     }
 
     override fun onHideCustomView() {
         val activity = context as? android.app.Activity ?: return
-        val contentView = activity.window.decorView as FrameLayout
+        val decorView = activity.window.decorView as FrameLayout
 
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
 
-        contentView.removeView(customView)
+        videoContainer?.let { container ->
+            decorView.removeView(container)
+            videoContainer = null
+        }
         customView = null
 
-        activity.window.insetsController?.show(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN)
+        decorView.findViewById<android.webkit.WebView>(android.R.id.content)?.visibility = android.view.View.VISIBLE
+    }
+
+    override fun getVideoLoadingProgressView(): View? {
+        return null
+    }
+
+    fun handleBackButtonFromVideo(): Boolean {
+        if (customView != null) {
+            customViewCallback?.onCustomViewHidden()
+            customView = null
+            customViewCallback = null
+            videoContainer = null
+            return true
+        }
+        return false
     }
 
     private fun isTrustedOrigin(origin: String): Boolean {

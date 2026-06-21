@@ -67,6 +67,9 @@ dependencies {
     // AndroidX WebKit (WebAuthn / passkeys)
     implementation(libs.androidx.webkit)
 
+    // AndroidX Custom Tabs
+    implementation(libs.androidx.browser)
+
     // Credential Manager (passkeys)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)

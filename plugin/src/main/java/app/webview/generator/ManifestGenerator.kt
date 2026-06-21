@@ -40,6 +40,23 @@ class ManifestGenerator {
             ""
         }
 
+        val customTabsBlock = if (config.customTabs.enabled && config.customTabs.allowedLoginUrls.isNotEmpty()) {
+            config.customTabs.allowedLoginUrls.joinToString("\n") { url ->
+                val uri = android.net.Uri.parse(url)
+                val host = uri.host ?: ""
+                val path = uri.path ?: ""
+                """
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${uri.scheme}" android:host="$host"${if (path.isNotEmpty()) " android:pathPrefix=\"$path\"" else ""} />
+            </intent-filter>"""
+            }
+        } else {
+            ""
+        }
+
         return """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -64,6 +81,7 @@ $permissions$pipFeature
             </intent-filter>
 $appLinksBlock
         </activity>
+        $customTabsBlock
 
     </application>
 
