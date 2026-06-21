@@ -4,6 +4,7 @@ build/
 !**/src/main/**/build.snippets
 local.properties
 */build/
+.kotlin/
 
 # Android
 *.ap_
