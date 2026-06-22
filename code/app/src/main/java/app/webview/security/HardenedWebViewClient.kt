@@ -1,7 +1,11 @@
 package app.webview.security
 
+import android.app.AlertDialog
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,6 +39,9 @@ open class HardenedWebViewClient(
     private var onRefreshStateChangedListener: ((Boolean) -> Unit)? = null
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val snackbarMessages = _snackbarMessages.asSharedFlow()
+
+    private var pendingJsRequestUrl: String? = null
+    private var pendingJsRequestView: WebView? = null
 
     fun getCurrentUrl(): String? = currentUrl
 
@@ -95,6 +102,13 @@ open class HardenedWebViewClient(
             }
             !request.isForMainFrame -> {
                 false
+            }
+            !hasUserGesture(request) && scheme == "https" -> {
+                Log.d(TAG, "JS-initiated HTTPS navigation detected: $url")
+                pendingJsRequestUrl = url
+                pendingJsRequestView = view
+                showJsInitiatedRequestDialog(url, view)
+                true
             }
             scheme in listOf("mailto", "tel", "sms") -> {
                 if (originAllowlist.handleExternalScheme(url, context)) {
@@ -235,6 +249,65 @@ open class HardenedWebViewClient(
 
     private fun isIntentScheme(url: String): Boolean {
         return url.startsWith("intent://")
+    }
+
+    private fun hasUserGesture(request: android.webkit.WebResourceRequest): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val method = request.javaClass.getMethod("hasUserGesture")
+                method.invoke(request) as Boolean
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to call hasUserGesture via reflection", e)
+                true
+            }
+        } else {
+            true
+        }
+    }
+
+    private fun showJsInitiatedRequestDialog(url: String, view: WebView) {
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("JavaScript-Initiated Navigation")
+            .setMessage("A JavaScript-initiated request was detected. This navigation was triggered by code on the page, not by a user tap. Review the URL below and decide whether to allow it.\n\n$url")
+            .setPositiveButton("Allow") { _, _ ->
+                Log.d(TAG, "User allowed JS-initiated request: $url")
+                pendingJsRequestUrl?.let { loadedUrl ->
+                    view.loadUrl(loadedUrl)
+                }
+                pendingJsRequestUrl = null
+                pendingJsRequestView = null
+            }
+            .setNegativeButton("Deny") { _, _ ->
+                Log.w(TAG, "User denied JS-initiated request: $url")
+                pendingJsRequestUrl = null
+                pendingJsRequestView = null
+                showBlockedMessage(view, url)
+            }
+            .setNeutralButton("Cancel", { dialogInterface, _ ->
+                Log.d(TAG, "User cancelled JS-initiated request: $url")
+                pendingJsRequestUrl = null
+                pendingJsRequestView = null
+                dialogInterface.dismiss()
+            })
+            .setCancelable(false)
+            .create()
+
+        dialog.setOnCancelListener {
+            Log.d(TAG, "Dialog cancelled, blocking request: $url")
+            pendingJsRequestUrl = null
+            pendingJsRequestView = null
+            showBlockedMessage(view, url)
+        }
+
+        Handler(Looper.getMainLooper()).post {
+            try {
+                dialog.show()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to show dialog", e)
+                pendingJsRequestUrl = null
+                pendingJsRequestView = null
+            }
+        }
     }
 
     open fun showBlockedMessage(view: WebView, url: String) {
