@@ -73,10 +73,10 @@ class MainActivity : ComponentActivity() {
         untrustedOriginHandler = UntrustedOriginHandler(this)
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
 
-        webChromeClient = HardenedWebChromeClient(originAllowlist, this)
+        customTabsHelper = ChromeCustomTabsHelper()
+        webChromeClient = HardenedWebChromeClient(originAllowlist, this, customTabsHelper)
         webViewClient = HardenedWebViewClient(originAllowlist, this)
         webAuthnLoginHandler = WebAuthnLoginHandler()
-        customTabsHelper = ChromeCustomTabsHelper()
 
         enableEdgeToEdge()
 

@@ -6,6 +6,11 @@ class ManifestGenerator {
 
     fun generate(config: WebViewAppConfig): String {
         val appId = config.app.applicationId
+        val iconName = if (config.branding.icon != null) {
+            config.branding.icon.split("/").last().substringBefore(".")
+        } else {
+            "ic_launcher"
+        }
 
         val permList = mapPermissions(config.permissions)
         val permissions = if (permList.isNotEmpty()) {
@@ -68,7 +73,7 @@ $permissions$pipFeature
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="${config.app.name}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/${iconName}"
         android:theme="@style/Theme.WebViewRuntime">
 
         <activity

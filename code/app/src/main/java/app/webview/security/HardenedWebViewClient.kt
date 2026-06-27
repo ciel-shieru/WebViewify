@@ -6,6 +6,7 @@ import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.material3.SnackbarHostState
+import app.webview.config.getFromAppConfigList
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
@@ -104,6 +105,10 @@ open class HardenedWebViewClient(
                     true
                 }
             }
+            isLoginUrlForCustomTabs(url) -> {
+                Log.d(TAG, "Blocking login URL from WebView to force Custom Tab: $url")
+                true
+            }
             url.startsWith("about:blank") -> {
                 false
             }
@@ -137,6 +142,10 @@ open class HardenedWebViewClient(
             }
             scheme in listOf("mailto", "tel", "sms") -> {
                 originAllowlist.handleExternalScheme(url, context)
+                true
+            }
+            isLoginUrlForCustomTabs(url) -> {
+                Log.d(TAG, "Blocking login URL from WebView to force Custom Tab: $url")
                 true
             }
             url.startsWith("about:blank") -> {
@@ -235,6 +244,16 @@ open class HardenedWebViewClient(
 
     private fun isIntentScheme(url: String): Boolean {
         return url.startsWith("intent://")
+    }
+
+    private fun isLoginUrlForCustomTabs(url: String): Boolean {
+        val allowedLoginUrls = getFromAppConfigList("CUSTOM_TABS_ALLOWED_LOGIN_URLS") ?: emptyList()
+        for (allowedUrl in allowedLoginUrls) {
+            if (url.contains(allowedUrl, ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
     }
 
     open fun showBlockedMessage(view: WebView, url: String) {

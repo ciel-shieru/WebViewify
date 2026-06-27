@@ -1,7 +1,10 @@
 package app.webview.generator
 
 import app.webview.generator.config.WebViewAppConfig
+import java.awt.Image
 import java.io.File
+import java.io.FileOutputStream
+import javax.imageio.ImageIO
 
 class AppGenerator(
     private val projectRoot: File,
@@ -29,6 +32,8 @@ class AppGenerator(
         logger.lifecycle("  -> AppConfig.kt generated")
         copySharedResources(generatedDir)
         logger.lifecycle("  -> shared resources copied")
+        copyBrandingResources(generatedDir, config)
+        logger.lifecycle("  -> branding resources copied")
         copySourceFiles(generatedDir)
         logger.lifecycle("  -> source files copied")
 
@@ -367,6 +372,87 @@ object AppConfig {
                 }
             }
         }
+    }
+
+    private fun copyBrandingResources(dir: File, config: WebViewAppConfig) {
+        val iconPath = config.branding.icon
+        if (iconPath.isNullOrEmpty()) return
+
+        val iconFile = File(iconPath)
+        if (!iconFile.isFile) return
+
+        val resDir = File(dir, "src/main/res")
+        val mipmapBase = File(resDir, "mipmap")
+        val drawableDir = File(resDir, "drawable")
+        drawableDir.mkdirs()
+
+        val iconName = iconFile.nameWithoutExtension
+        val iconExtension = iconFile.name.substringAfterLast(".")
+
+        val densityMap = mapOf(
+            "mdpi" to 1,
+            "hdpi" to 1.5,
+            "xhdpi" to 2,
+            "xxhdpi" to 3,
+            "xxxhdpi" to 4
+        )
+
+        val originalImage = ImageIO.read(iconFile)
+        if (originalImage == null) return
+
+        densityMap.forEach { (density, scale) ->
+            val targetMipmap = File(mipmapBase, density)
+            targetMipmap.mkdirs()
+
+            val scaledIcon = File(targetMipmap, "${iconName}.${iconExtension}")
+            val scaledWidth = (originalImage.width * scale.toInt()).toInt()
+            val scaledHeight = (originalImage.height * scale.toInt()).toInt()
+            
+            val scaledImage = originalImage.getScaledInstance(scaledWidth, scaledHeight, java.awt.Image.SCALE_SMOOTH)
+            val bufferedImage = java.awt.image.BufferedImage(scaledWidth, scaledHeight, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val g2 = bufferedImage.createGraphics()
+            g2.drawImage(scaledImage, 0, 0, null)
+            g2.dispose()
+            
+            FileOutputStream(scaledIcon).use { out ->
+                ImageIO.write(bufferedImage, "png", out)
+            }
+        }
+
+        val drawableIcon = File(drawableDir, "${iconName}.png")
+        val drawableSize = 1024
+        val drawableBufferedImage = java.awt.image.BufferedImage(drawableSize, drawableSize, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val g2d = drawableBufferedImage.createGraphics()
+        g2d.clearRect(0, 0, drawableSize, drawableSize)
+        
+        val imgWidth = originalImage.getWidth(null)
+        val imgHeight = originalImage.getHeight(null)
+        val scaledWidth = drawableSize
+        val scaledHeight = (drawableSize * imgHeight / imgWidth).toInt()
+        val yOffset = (drawableSize - scaledHeight) / 2
+        
+        val scaledDrawableImage = originalImage.getScaledInstance(scaledWidth, scaledHeight, java.awt.Image.SCALE_SMOOTH)
+        g2d.drawImage(scaledDrawableImage, 0, yOffset, null)
+        g2d.dispose()
+        FileOutputStream(drawableIcon).use { out ->
+            ImageIO.write(drawableBufferedImage, "png", out)
+        }
+
+        val adaptiveIconXml = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground android:drawable="@drawable/${iconName}" />
+</adaptive-icon>"""
+
+        val roundIconXml = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground android:drawable="@drawable/${iconName}" />
+</adaptive-icon>"""
+
+        File(resDir, "mipmap-anydpi-v26").mkdirs()
+        File(resDir, "mipmap-anydpi-v26").resolve("${iconName}_round.xml").writeText(roundIconXml)
+        File(resDir, "mipmap-anydpi-v26").resolve("${iconName}.xml").writeText(adaptiveIconXml)
     }
 
     private fun copySourceFiles(dir: File) {

@@ -61,6 +61,10 @@ data class CustomTabsConfig(
     val allowedLoginUrls: List<String> = emptyList()
 )
 
+data class BrandingConfig(
+    val icon: String? = null
+)
+
 data class WebViewAppConfig(
     val app: AppConfig,
     val site: SiteConfig,
@@ -71,5 +75,6 @@ data class WebViewAppConfig(
     val nativeUi: NativeUiConfig = NativeUiConfig(),
     val appLinks: AppLinksConfig = AppLinksConfig(),
     val signing: SigningConfig = SigningConfig(),
-    val customTabs: CustomTabsConfig = CustomTabsConfig()
+    val customTabs: CustomTabsConfig = CustomTabsConfig(),
+    val branding: BrandingConfig = BrandingConfig()
 )

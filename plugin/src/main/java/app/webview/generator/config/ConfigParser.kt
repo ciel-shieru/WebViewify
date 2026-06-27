@@ -58,6 +58,7 @@ object ConfigParser {
         val appLinks = parseAppLinksConfig(castMapOrNull(root["appLinks"]))
         val signing = parseSigningConfig(castMapOrNull(root["signing"]))
         val customTabs = parseCustomTabsConfig(castMapOrNull(root["customTabs"]))
+        val branding = parseBrandingConfig(castMapOrNull(root["branding"]))
 
         return WebViewAppConfig(
             app = app,
@@ -69,7 +70,8 @@ object ConfigParser {
             nativeUi = nativeUi,
             appLinks = appLinks,
             signing = signing,
-            customTabs = customTabs
+            customTabs = customTabs,
+            branding = branding
         )
     }
 
@@ -145,6 +147,13 @@ object ConfigParser {
             allowedLoginUrls = castListOrNull(map["allowedLoginUrls"])
                 ?.map { castStringNotNull(it) }
                 ?: emptyList()
+        )
+    }
+
+    private fun parseBrandingConfig(map: Map<*, *>?): BrandingConfig {
+        if (map == null) return BrandingConfig()
+        return BrandingConfig(
+            icon = castStringOrNull(map["icon"])
         )
     }
 
