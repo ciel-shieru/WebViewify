@@ -134,10 +134,12 @@ open class HardenedWebViewClient(
         return when {
             isAlwaysBlockedScheme(scheme) -> {
                 Log.w(TAG, "Blocked scheme: $url")
+                showBlockedMessage(view, url)
                 true
             }
             isIntentScheme(url) -> {
                 Log.w(TAG, "Blocked intent URL: $url")
+                showBlockedMessage(view, url)
                 true
             }
             scheme in listOf("mailto", "tel", "sms") -> {
@@ -159,6 +161,7 @@ open class HardenedWebViewClient(
             }
             else -> {
                 Log.w(TAG, "Untrusted origin in navigation: $url")
+                showBlockedMessage(view, url)
                 true
             }
         }
@@ -259,6 +262,5 @@ open class HardenedWebViewClient(
     open fun showBlockedMessage(view: WebView, url: String) {
         val message = "Blocked: $url"
         _snackbarMessages.tryEmit(message)
-        setOnLoadingStateChanged(loading = false, error = message)
     }
 }
