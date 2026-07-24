@@ -6,7 +6,7 @@ Date: 2026-06-21
 
 ## Context
 
-This document records five new features implemented beyond ADR-0001 and ADR-0002/0003: sensor access disablement, Jetpack Compose migration, native video player enforcement, Picture-in-Picture support, and Chrome Custom Tabs for WebAuthn login flows.
+This document records five new features implemented beyond ADR-0001 and ADR-0002/0003: sensor access disablement, Jetpack Compose migration, native video player enforcement, Picture-in-Picture support, and Chrome Custom Tabs for WebAuthn login flows (the latter removed by ADR-0006).
 
 ## 1. Disable All Sensor Access
 
@@ -191,73 +191,28 @@ Negative:
 
 ## 5. Chrome Custom Tabs for WebAuthn Login
 
-### ADR-0001 Context
+**Status: Removed by ADR-0006.**
 
-The ADR-0001 passkeys section states:
-- "Use Android Credential Manager through AndroidX WebKit WebView support, not the legacy FIDO2 API and not a custom JavaScript bridge"
-- "Digital Asset Links requirement: Each generated app that enables passkeys must publish or provide a generated Digital Asset Links statement"
+The entire section is superseded. The `ChromeCustomTabsHelper`, `WebAuthnLoginHandler`, `allowedLoginUrls` config, `CustomTabsSession`/`CustomTabsClient` bindings, `BROWSABLE` callback intent-filter, and the fallback-to-WebView logic have been removed from the codebase in their entirety.
 
-The ADR-0001 Custom Tabs section states:
-- "Custom Tabs are secure for opening external links and should be used for off-origin navigation, but they are not suitable as the main app container because session data is browser-owned and shared with the user's browser profile"
-- "Rejected as the primary container. Accepted for external URL handling."
-
-### Implementation
-
-**Feature adds:**
-- `ChromeCustomTabsHelper` class for launching Custom Tabs with specific URLs
-- `WebAuthnLoginHandler` class for WebAuthn login flow delegation
-- `allowedLoginUrls` config option (list of whitelisted URL paths for WebAuthn)
-- URL path matching against `allowedLoginUrls` before launching Custom Tabs
-- `CustomTabsSession` for session management across login redirects
-- `CustomTabsIntent.showCustomTab()` for login URL rendering
-- `CustomTabsClient.bindService()` for session initialization
-- `CustomTabsServiceConnection` for service binding lifecycle
-- Fallback to WebView when Custom Tabs unavailable
-
-**Files**:
-- `code/app/src/main/java/app/webview/security/ChromeCustomTabsHelper.kt`
-- `code/app/src/main/java/app/webview/security/WebAuthnLoginHandler.kt`
-- `plugin/src/main/java/app/webview/generator/config/WebViewAppConfig.kt` (config schema)
-
-### Consequences
-
-Positive:
-- WebAuthn login flows work without Digital Asset Links association
-- Custom Tabs preserve browser session cookies for login persistence
-- User sees familiar browser UI during login, reducing confusion
-- Whitelisted URL paths prevent arbitrary URL injection
-- Fallback to WebView ensures login works on devices without Custom Tabs
-
-Negative:
-- Custom Tabs add ~2MB to APK size for CustomTabs dependency
-- Browser session cookies are shared across all Custom Tabs sessions
-- Login state persists in browser profile, not app-private storage
-- Users may be confused by browser UI appearing inside the generated app
-- Custom Tabs cannot access WebView's cookie store or localStorage
-- WebAuthn login in Custom Tabs requires browser support, not WebView support
-
-### References
-
-- Chrome Custom Tabs Documentation: https://developer.chrome.com/docs/android/custom-tabs
-- Android WebAuthn: https://developer.android.com/identity/sign-in/credential-manager-webview
-- Digital Asset Links: https://developer.android.com/training/app-links/deep-linking
+WebAuthn is supported exclusively via passkeys-within-WebView (`PasskeyManager` + AndroidX WebKit `WebSettingsCompat.setWebAuthenticationSupport`) and the `delegate_permission/common.get_login_creds` Digital Asset Links relation; sites that do not publish the association cannot use WebAuthn from the generated app.
 
 ## Summary
 
-| Feature | Count | Severity |
-|---|---|---|
-| Sensor access disablement | 7 items | High (security) |
-| Jetpack Compose migration | 5 items | Medium (architecture) |
-| Native video player enforcement | 4 items | Medium (UX) |
-| Picture-in-Picture support | 6 items | Low (feature) |
-| Chrome Custom Tabs for WebAuthn | 8 items | Medium (security) |
+| Feature | Count | Severity | Status |
+|---|---|---|---|
+| Sensor access disablement | 7 items | High (security) | Active |
+| Jetpack Compose migration | 5 items | Medium (architecture) | Active |
+| Native video player enforcement | 4 items | Medium (UX) | Active |
+| Picture-in-Picture support | 6 items | Low (feature) | Active |
+| Chrome Custom Tabs for WebAuthn | 8 items | Medium (security) | Removed by ADR-0006 |
 
 The implementation deviates from ADR-0001 primarily in:
 1. **Sensor isolation** - eliminates all sensor permissions beyond ADR-0001's minimal permission model
 2. **Jetpack Compose** - replaces XML-based UI with Compose, increasing APK size
 3. **Video playback** - enforces native player, replacing website-custom players
 4. **PiP support** - adds multitasking capability not specified in ADR-0001
-5. **Chrome Custom Tabs** - delegates WebAuthn login to browser, bypassing Digital Asset Links requirement
+5. ~~Chrome Custom Tabs~~ — removed by ADR-0006; WebAuthn is now supported exclusively via passkeys-within-WebView
 
 ## References
 

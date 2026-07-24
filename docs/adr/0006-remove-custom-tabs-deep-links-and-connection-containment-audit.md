@@ -1,6 +1,6 @@
 # ADR 0006: Remove Chrome Custom Tabs and Deep-Link Callbacks, and Enforce Connection Containment
 
-Status: Proposed
+Status: Accepted
 
 Date: 2026-07-25
 

@@ -88,6 +88,11 @@ class OriginAllowlist internal constructor(private val context: Context) {
     fun handleExternalScheme(urlString: String, context: Context): Boolean {
         val scheme = extractScheme(urlString)?.lowercase() ?: return false
 
+        if (scheme == "http" || scheme == "https") {
+            Log.w(TAG, "Blocked https/http scheme in handleExternalScheme: $urlString")
+            return false
+        }
+
         if (scheme !in allowedSchemes) {
             Log.w(TAG, "Scheme not in allowlist: $scheme")
             return false

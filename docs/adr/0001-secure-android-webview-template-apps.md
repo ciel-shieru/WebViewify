@@ -165,7 +165,7 @@ Default policy:
 - Handle `mailto:`, `tel:`, `sms:`, and similar user-action schemes only through explicit Android intents and only after scheme allowlist validation and configuration via `allowedSchemes`.
 - Reject `intent://` URLs by default. If enabled by config, parse and resolve them defensively, do not forward arbitrary fallback URLs into the WebView, and require a user gesture.
 - Apply the same allowlist to initial loads, redirects, `shouldOverrideUrlLoading`, deep links, and app-link intents.
-- Any remaining untrusted `https://` origins will prompt the user whether it opens in the system browser or is blocked, BEFORE any network connection is made (to avoid leaking traffic). Users can opt-in, for the current process lifetime ("Remember until I close the app"), to always open-in-browser or block, per untrusted origin.
+- Any remaining untrusted `https://` origin is blocked in-app. No system-browser or Custom Tab launch is offered, even on explicit user opt-in. The user is informed via a non-blocking in-app snackbar; no traffic leaves the app until an allowed origin is loaded. (Revised by ADR-0006)
 
 Allowed support origins:
 
@@ -266,10 +266,8 @@ Network security:
 Android components:
 
 - Only the launcher activity is exported by default.
-- If verified app links are enabled, the same activity may be exported with an `autoVerify` intent filter for configured hosts.
+- The launcher carries only a `MAIN`/`LAUNCHER` intent-filter. No `ACTION_VIEW`, `BROWSABLE`, or `autoVerify` intent-filters are generated for any activity, and the app does not accept deep-link or app-link callbacks. (Revised by ADR-0006)
 - All services, receivers, and providers are absent or `android:exported="false"`.
-- App-link and deep-link handlers must validate the full URL with the same navigation allowlist before loading it.
-- The app must never load URLs from arbitrary external intent extras. `ACTION_VIEW` handling is allowed only for verified app links or explicitly configured schemes, and the final URL must pass the same allowlist before any WebView load.
 - `android:debuggable` must be false in release artifacts.
 
 ## Passkeys and WebAuthn
@@ -321,8 +319,6 @@ Generated `assetlinks.json` snippet:
   }
 ]
 ```
-
-If verified app links are also enabled, include the app-link relation required by Android App Links in addition to the credential relation.
 
 Known limitation:
 
@@ -578,11 +574,6 @@ nativeUi:
   pullToRefresh: true
   offlineScreen: true
 
-appLinks:
-  enabled: true
-  hosts:
-    - exampleapp.example.com
-
 signing:
   keyAlias: exampleapp-upload
 ```
@@ -596,7 +587,7 @@ Validation rules:
 - Passkeys cannot be enabled unless signing certificate fingerprints are available for asset-link generation.
 - Dangerous permissions must be disabled unless explicitly enabled.
 - `pushNotifications.enabled` requires `notifications` permission, a supported provider, a registration endpoint, and E2E tests for registration, revocation, notification tap URL validation, and cross-app token isolation.
-- App-link hosts must be a subset of configured hosts.
+- The keys `appLinks` and `customTabs` are no longer accepted; configs that include them fail validation with an actionable message pointing at ADR-0006. (Revised by ADR-0006)
 
 ## Testing Strategy
 
@@ -651,9 +642,9 @@ Rejected.
 
 ### Custom Tabs
 
-Custom Tabs are secure for opening external links and should be used for off-origin navigation, but they are not suitable as the main app container because session data is browser-owned and shared with the user's browser profile.
+Custom Tabs share the browser provider's profile and break the per-app WebView data isolation invariant. Off-origin HTTPS navigation is blocked in-app; no Custom Tab launch is offered for any URL. (Revised by ADR-0006)
 
-Rejected as the primary container. Accepted for external URL handling.
+Rejected for both the primary container and external URL handling.
 
 ### One Native App With Multiple Site Profiles
 
