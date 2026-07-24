@@ -93,9 +93,6 @@ open class HardenedWebViewClient(
                 showBlockedMessage(view, url)
                 true
             }
-            !request.isForMainFrame -> {
-                false
-            }
             scheme in listOf("mailto", "tel", "sms") -> {
                 if (originAllowlist.handleExternalScheme(url, context)) {
                     true

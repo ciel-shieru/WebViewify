@@ -162,11 +162,21 @@ class UrlPolicyTest {
     inner class FrameTargeting {
 
         @Test
-        fun `non-main-frame requests are passed through`() {
+        fun `non-main-frame untrusted https is blocked`() {
             val request = mockRequest("https://any-origin.com/iframe", isMainFrame = false)
+            whenever(mockAllowlist.isAllowedForNavigation("https://any-origin.com/iframe")).thenReturn(false)
 
             val result = client.shouldOverrideUrlLoading(mock(), request)
-            assertFalse(result, "Non-main-frame requests should be passed through")
+            assertTrue(result, "Non-main-frame untrusted https should be blocked")
+        }
+
+        @Test
+        fun `non-main-frame allowed https origin loads`() {
+            val request = mockRequest("https://allowed.example.com/iframe", isMainFrame = false)
+            whenever(mockAllowlist.isAllowedForNavigation("https://allowed.example.com/iframe")).thenReturn(true)
+
+            val result = client.shouldOverrideUrlLoading(mock(), request)
+            assertFalse(result, "Non-main-frame allowed https should load in WebView")
         }
 
         @Test
