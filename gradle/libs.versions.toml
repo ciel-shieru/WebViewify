@@ -11,7 +11,6 @@ material = "1.12.0"
 androidx-webkit = "1.14.0"
 androidx-credentials = "1.6.0-beta02"
 androidx-swiperefreshlayout = "1.1.0"
-androidx-browser = "1.8.0"
 junit5 = "5.12.2"
 mockito = "5.18.0"
 androidx-test-runner = "1.6.2"
@@ -40,9 +39,6 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 
 # AndroidX SwipeRefreshLayout
 androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "androidx-swiperefreshlayout" }
-
-# AndroidX Custom Tabs
-androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "androidx-browser" }
 
 # YAML / serialization
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

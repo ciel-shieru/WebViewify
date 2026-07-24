@@ -47,18 +47,8 @@ data class NativeUiConfig(
     val pipEnabled: Boolean = false
 )
 
-data class AppLinksConfig(
-    val enabled: Boolean = false,
-    val hosts: List<String> = emptyList()
-)
-
 data class SigningConfig(
     val keyAlias: String? = null
-)
-
-data class CustomTabsConfig(
-    val enabled: Boolean = false,
-    val allowedLoginUrls: List<String> = emptyList()
 )
 
 data class BrandingConfig(
@@ -73,8 +63,6 @@ data class WebViewAppConfig(
     val pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
     val passkeys: PasskeysConfig = PasskeysConfig(),
     val nativeUi: NativeUiConfig = NativeUiConfig(),
-    val appLinks: AppLinksConfig = AppLinksConfig(),
     val signing: SigningConfig = SigningConfig(),
-    val customTabs: CustomTabsConfig = CustomTabsConfig(),
     val branding: BrandingConfig = BrandingConfig()
 )

@@ -185,7 +185,6 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.webkit)
-    implementation(libs.androidx.browser)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.androidx.swiperefreshlayout)
@@ -274,7 +273,6 @@ afterEvaluate {
             }
         }
 
-        val appLinksHosts = if (config.appLinks.hosts.isEmpty()) "" else config.appLinks.hosts.joinToString(", ") { "\"$it\"" }
         val pushOrigins = if (config.pushNotifications.allowedOrigins.isEmpty()) "" else config.pushNotifications.allowedOrigins.joinToString(", ") { "\"$it\"" }
         val pushEndpointVal = if (config.pushNotifications.registrationEndpoint != null) {
             "\"${escapeKotlin(config.pushNotifications.registrationEndpoint)}\""
@@ -286,9 +284,6 @@ afterEvaluate {
         } else {
             "val PASSKEYS_RELYING_PARTY_ID: String? = null"
         }
-
-        val customTabsEnabledVal = config.customTabs.enabled
-        val customTabsAllowedLoginUrlsVal = if (config.customTabs.allowedLoginUrls.isEmpty()) "" else config.customTabs.allowedLoginUrls.joinToString(", ") { "\"$it\"" }
 
         val mixedContentModeExpr = when (config.webView.mixedContentMode) {
             "never" -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
@@ -337,13 +332,7 @@ object AppConfig {
     val NATIVE_UI_OFFLINE_SCREEN = ${config.nativeUi.offlineScreen}
     val NATIVE_UI_PIP_ENABLED = ${config.nativeUi.pipEnabled}
 
-    val APPLINKS_ENABLED = ${config.appLinks.enabled}
-    val APPLINKS_HOSTS = listOf<String>($appLinksHosts)
-
     const val SIGNING_KEY_ALIAS = "${escapeKotlin(config.signing.keyAlias ?: "")}"
-
-    val CUSTOM_TABS_ENABLED = $customTabsEnabledVal
-    val CUSTOM_TABS_ALLOWED_LOGIN_URLS = listOf<String>($customTabsAllowedLoginUrlsVal)
 }"""
 
         File(javaDir, "AppConfig.kt").writeText(content)

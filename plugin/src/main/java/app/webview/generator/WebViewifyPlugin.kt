@@ -53,6 +53,92 @@ class WebViewifyPlugin : Plugin<Project> {
             }
         }
 
+        project.tasks.register("verifyConnectionContainment", DefaultTask::class.java) { task ->
+            task.description = "Verifies that no Custom Tabs, deep-link, or external-launch symbols remain in the codebase (ADR-0006)"
+            task.group = "webviewify"
+
+            task.doLast {
+                val projectRoot = project.rootProject.rootDir
+                val codeAppSrc = File(projectRoot, "code/app/src/main/java")
+                val generatedBase = File(projectRoot, "generated")
+                var errors = 0
+
+                // Check runtime source for forbidden symbols
+                val forbiddenPatterns = listOf(
+                    Regex("CustomTabsIntent"),
+                    Regex("CustomTabsService"),
+                    Regex("CustomTabsClient"),
+                    Regex("CustomTabsSession"),
+                    Regex("WebAuthnLoginHandler"),
+                    Regex("openInBrowser"),
+                    Regex("androidx\\.browser\\.customtabs\\.")
+                )
+
+                val sourceDirs = mutableListOf(codeAppSrc)
+                if (generatedBase.isDirectory) {
+                    generatedBase.listFiles()?.filter { it.isDirectory }?.forEach { genDir ->
+                        val javaSrc = File(genDir, "src/main/java")
+                        if (javaSrc.isDirectory) sourceDirs.add(javaSrc)
+                    }
+                }
+
+                for (dir in sourceDirs) {
+                    dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+                        val content = file.readText()
+                        for (pattern in forbiddenPatterns) {
+                            if (pattern.containsMatchIn(content)) {
+                                project.logger.error("Forbidden symbol found: ${file.relativeTo(projectRoot)}")
+                                errors++
+                            }
+                        }
+                    }
+                }
+
+                // Check generated manifests for ACTION_VIEW / BROWSABLE / autoVerify on MainActivity
+                val manifestPatterns = listOf(Regex("android\\.intent\\.action\\.VIEW"), Regex("BROWSABLE"), Regex("autoVerify=\"true\""))
+                if (generatedBase.isDirectory) {
+                    generatedBase.listFiles()?.filter { it.isDirectory }?.forEach { genDir ->
+                        val manifest = File(genDir, "src/main/AndroidManifest.xml")
+                        if (manifest.isFile) {
+                            val content = manifest.readText()
+                            for (pattern in manifestPatterns) {
+                                if (pattern.containsMatchIn(content)) {
+                                    project.logger.error("Forbidden manifest pattern in ${genDir.name}/AndroidManifest.xml: $pattern")
+                                    errors++
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Check build files for androidx.browser references
+                val buildFilePaths = mutableListOf(
+                    File(projectRoot, "gradle/libs.versions.toml"),
+                    File(projectRoot, "code/app/build.gradle.kts"),
+                    File(projectRoot, "settings.gradle.kts")
+                )
+                if (generatedBase.isDirectory) {
+                    generatedBase.listFiles()?.filter { it.isDirectory }?.forEach { genDir ->
+                        val bf = File(genDir, "build.gradle.kts")
+                        if (bf.isFile) buildFilePaths.add(bf)
+                    }
+                }
+
+                for (bf in buildFilePaths) {
+                    if (bf.isFile && bf.readText().contains("androidx.browser")) {
+                        project.logger.error("androidx.browser reference found: ${bf.relativeTo(projectRoot)}")
+                        errors++
+                    }
+                }
+
+                if (errors > 0) {
+                    throw RuntimeException("Connection containment verification failed with $errors error(s). See ADR-0006.")
+                }
+
+                project.logger.lifecycle("Connection containment verification passed (${sourceDirs.size} source dirs, ${buildFilePaths.size} build files checked)")
+            }
+        }
+
         project.tasks.register("generateWebViewApps", DefaultTask::class.java) { task ->
             task.description = "Generates Android app modules from apps/*/config.yaml"
             task.group = "webviewify"
@@ -145,9 +231,7 @@ class WebViewifyPlugin : Plugin<Project> {
         val generator = DigitalAssetLinksGenerator()
         val content = generator.generate(
             appId = appId,
-            certFingerprint = placeholderFingerprint,
-            hosts = config.appLinks.hosts,
-            includeAppLinks = config.appLinks.enabled
+            certFingerprint = placeholderFingerprint
         )
 
         val outputFile = File(assetlinksDir, "assetlinks.json")

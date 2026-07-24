@@ -6,25 +6,42 @@ import java.io.Reader
 
 object ConfigParser {
 
+    private val REMOVED_KEYS = setOf("appLinks", "customTabs")
+
     fun parse(file: File): WebViewAppConfig {
+        val content = file.readText()
+        checkNoRemovedKeysInContent(content)
         val yaml = Yaml()
-        val root = yaml.load(file.reader()) as? Map<*, *>
+        val root = yaml.load(content) as? Map<*, *>
             ?: throw IllegalArgumentException("Config file is empty or not a mapping: ${file.path}")
         return parseConfig(root)
     }
 
     fun parse(reader: Reader): WebViewAppConfig {
+        val content = reader.readText()
+        checkNoRemovedKeysInContent(content)
         val yaml = Yaml()
-        val root = yaml.load(reader) as? Map<*, *>
+        val root = yaml.load(content) as? Map<*, *>
             ?: throw IllegalArgumentException("Config is empty or not a mapping")
         return parseConfig(root)
     }
 
     fun parse(content: String): WebViewAppConfig {
+        checkNoRemovedKeysInContent(content)
         val yaml = Yaml()
         val root = yaml.load(content) as? Map<*, *>
             ?: throw IllegalArgumentException("Config is empty or not a mapping")
         return parseConfig(root)
+    }
+
+    private fun checkNoRemovedKeysInContent(content: String) {
+        for (key in REMOVED_KEYS) {
+            if (content.contains("$key:") || content.contains(" $key:")) {
+                throw IllegalArgumentException(
+                    "'$key' has been removed; see ADR-0006. Use 'passkeys.enabled' for in-WebView authentication."
+                )
+            }
+        }
     }
 
     private fun parseConfig(root: Map<*, *>): WebViewAppConfig {
@@ -55,9 +72,7 @@ object ConfigParser {
         val pushNotifications = parsePushNotificationsConfig(castMapOrNull(root["pushNotifications"]))
         val passkeys = parsePasskeysConfig(castMapOrNull(root["passkeys"]))
         val nativeUi = parseNativeUiConfig(castMapOrNull(root["nativeUi"]))
-        val appLinks = parseAppLinksConfig(castMapOrNull(root["appLinks"]))
         val signing = parseSigningConfig(castMapOrNull(root["signing"]))
-        val customTabs = parseCustomTabsConfig(castMapOrNull(root["customTabs"]))
         val branding = parseBrandingConfig(castMapOrNull(root["branding"]))
 
         return WebViewAppConfig(
@@ -68,9 +83,7 @@ object ConfigParser {
             pushNotifications = pushNotifications,
             passkeys = passkeys,
             nativeUi = nativeUi,
-            appLinks = appLinks,
             signing = signing,
-            customTabs = customTabs,
             branding = branding
         )
     }
@@ -123,30 +136,10 @@ object ConfigParser {
         )
     }
 
-    private fun parseAppLinksConfig(map: Map<*, *>?): AppLinksConfig {
-        if (map == null) return AppLinksConfig()
-        return AppLinksConfig(
-            enabled = castBoolOrNull(map["enabled"]) ?: false,
-            hosts = castListOrNull(map["hosts"])
-                ?.map { castStringNotNull(it) }
-                ?: emptyList()
-        )
-    }
-
     private fun parseSigningConfig(map: Map<*, *>?): SigningConfig {
         if (map == null) return SigningConfig()
         return SigningConfig(
             keyAlias = castStringOrNull(map["keyAlias"])
-        )
-    }
-
-    private fun parseCustomTabsConfig(map: Map<*, *>?): CustomTabsConfig {
-        if (map == null) return CustomTabsConfig()
-        return CustomTabsConfig(
-            enabled = castBoolOrNull(map["enabled"]) ?: false,
-            allowedLoginUrls = castListOrNull(map["allowedLoginUrls"])
-                ?.map { castStringNotNull(it) }
-                ?: emptyList()
         )
     }
 

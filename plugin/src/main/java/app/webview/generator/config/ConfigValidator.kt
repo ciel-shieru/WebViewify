@@ -12,6 +12,9 @@ object ConfigValidator {
 
     private val VALID_MIXED_CONTENT_MODES = setOf("never", "always", "compatibility")
 
+    // Keys that were removed by ADR-0006
+    private val REMOVED_KEYS = setOf("appLinks", "customTabs")
+
     fun validate(configs: List<Pair<String, WebViewAppConfig>>): List<String> {
         val errors = mutableListOf<String>()
 

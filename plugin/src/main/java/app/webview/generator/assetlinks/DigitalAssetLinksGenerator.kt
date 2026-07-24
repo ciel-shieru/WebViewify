@@ -5,15 +5,10 @@ class DigitalAssetLinksGenerator {
     fun generate(
         appId: String,
         certFingerprint: String,
-        hosts: List<String>,
-        includeAppLinks: Boolean = false
+        hosts: List<String> = emptyList()
     ): String {
         val relations = mutableListOf<String>()
         relations.add("\"delegate_permission/common.get_login_creds\"")
-
-        if (includeAppLinks) {
-            relations.add("\"delegate_permission/common.handle_all_urls\"")
-        }
 
         val relationsJson = relations.joinToString(",\n      ")
 
@@ -38,15 +33,10 @@ class DigitalAssetLinksGenerator {
     fun generateWithFingerprints(
         appId: String,
         certFingerprints: List<String>,
-        hosts: List<String>,
-        includeAppLinks: Boolean = false
+        hosts: List<String> = emptyList()
     ): String {
         val relations = mutableListOf<String>()
         relations.add("\"delegate_permission/common.get_login_creds\"")
-
-        if (includeAppLinks) {
-            relations.add("\"delegate_permission/common.handle_all_urls\"")
-        }
 
         val relationsJson = relations.joinToString(",\n      ")
 
