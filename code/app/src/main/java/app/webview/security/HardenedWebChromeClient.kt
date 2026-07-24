@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import android.view.View
-import app.webview.config.getFromAppConfigList
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -14,8 +13,7 @@ import android.widget.FrameLayout
 
 class HardenedWebChromeClient(
     private val originAllowlist: OriginAllowlist,
-    private val context: Context,
-    private val customTabsHelper: ChromeCustomTabsHelper = ChromeCustomTabsHelper()
+    private val context: Context
 ) : WebChromeClient() {
 
     companion object {
@@ -109,31 +107,7 @@ class HardenedWebChromeClient(
         isUserGesture: Boolean,
         resultMsg: android.os.Message
     ): Boolean {
-        if (isUserGesture) {
-            val allowedLoginUrls = getFromAppConfigList("CUSTOM_TABS_ALLOWED_LOGIN_URLS") ?: emptyList()
-            for (allowedUrl in allowedLoginUrls) {
-                if (view.url?.contains(allowedUrl, ignoreCase = true) == true) {
-                    if (customTabsHelper.isCustomTabAvailable(context)) {
-                        val toolbarColor = context.resources.getColor(android.R.color.holo_blue_dark)
-                        customTabsHelper.launchCustomTab(context, view.url!!, "Login", toolbarColor)
-                        Log.d(TAG, "Launched Custom Tab for login URL: ${view.url}")
-                        return true
-                    }
-                }
-            }
-        }
-
-        if (!isUserGesture) {
-            val allowedLoginUrls = getFromAppConfigList("CUSTOM_TABS_ALLOWED_LOGIN_URLS") ?: emptyList()
-            for (allowedUrl in allowedLoginUrls) {
-                if (view.url?.contains(allowedUrl, ignoreCase = true) == true) {
-                    Log.d(TAG, "Allowing login URL to load in WebView: ${view.url}")
-                    return false
-                }
-            }
-        }
-
-        Log.w(TAG, "Blocked window creation")
+        Log.w(TAG, "Blocked window creation (isDialog=$isDialog, isUserGesture=$isUserGesture)")
         return true
     }
 

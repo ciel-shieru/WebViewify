@@ -1,6 +1,5 @@
 package app.webview.runtime
 
-import android.content.Intent
 import android.os.Bundle
 import android.content.pm.PackageManager
 import android.view.ViewGroup
@@ -23,7 +22,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import kotlinx.coroutines.flow.collect
 
-
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,13 +38,10 @@ import androidx.core.view.WindowInsetsCompat
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
-import app.webview.security.ChromeCustomTabsHelper
 import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
-import app.webview.security.UntrustedOriginHandler
-import app.webview.security.WebAuthnLoginHandler
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -58,25 +53,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
-    private lateinit var untrustedOriginHandler: UntrustedOriginHandler
     private val webViewState = Bundle()
     private var isPipEnabled = false
     private var isPipMode = false
-    private lateinit var webAuthnLoginHandler: WebAuthnLoginHandler
-    private lateinit var customTabsHelper: ChromeCustomTabsHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         originAllowlist = OriginAllowlist.getInstance(this)
         safeBrowsingHelper = SafeBrowsingHelper()
-        untrustedOriginHandler = UntrustedOriginHandler(this)
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
 
-        customTabsHelper = ChromeCustomTabsHelper()
-        webChromeClient = HardenedWebChromeClient(originAllowlist, this, customTabsHelper)
+        webChromeClient = HardenedWebChromeClient(originAllowlist, this)
         webViewClient = HardenedWebViewClient(originAllowlist, this)
-        webAuthnLoginHandler = WebAuthnLoginHandler()
 
         enableEdgeToEdge()
 
@@ -85,7 +74,6 @@ class MainActivity : ComponentActivity() {
                 webViewClient = webViewClient!!,
                 webChromeClient = webChromeClient,
                 originAllowlist = originAllowlist,
-                untrustedOriginHandler = untrustedOriginHandler,
                 safeBrowsingHelper = safeBrowsingHelper,
                 webViewState = webViewState,
                 onWebViewReady = { webView ->
@@ -107,12 +95,6 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         webChromeClient.onActivityPaused()
         super.onPause()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIntent(intent)
     }
 
     override fun onBackPressed() {
@@ -166,32 +148,14 @@ class MainActivity : ComponentActivity() {
     private var webView: android.webkit.WebView? = null
 
     private fun handleIntent(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
-            val uri = intent.data
-            val urlString = uri.toString()
-
-            if (webAuthnLoginHandler.isWebAuthnUrl(urlString)) {
-                customTabsHelper.launchCustomTab(this, urlString, "Login", android.graphics.Color.parseColor("#1976D2"))
-            } else if (originAllowlist.isAllowedForNavigation(urlString)) {
-                loadUrl(urlString)
-            } else if (originAllowlist.handleExternalScheme(urlString, this)) {
-            } else {
-                showBlockedUrlMessage(urlString)
-            }
-        } else {
-            val startUrl = resources.getString(app.webview.runtime.R.string.start_url)
-            if (startUrl.isNotEmpty()) {
-                loadUrl(startUrl)
-            }
+        val startUrl = resources.getString(app.webview.runtime.R.string.start_url)
+        if (startUrl.isNotEmpty()) {
+            loadUrl(startUrl)
         }
     }
 
     private fun loadUrl(url: String) {
         webViewClient?.loadUrl(url)
-    }
-
-    private fun showBlockedUrlMessage(url: String) {
-        webViewClient?.showSnackbar("Blocked navigation to: $url")
     }
 }
 
@@ -200,7 +164,6 @@ fun WebViewComposeContent(
     webViewClient: HardenedWebViewClient,
     webChromeClient: HardenedWebChromeClient,
     originAllowlist: OriginAllowlist,
-    untrustedOriginHandler: UntrustedOriginHandler,
     safeBrowsingHelper: SafeBrowsingHelper,
     webViewState: Bundle,
     onWebViewReady: (android.webkit.WebView) -> Unit
