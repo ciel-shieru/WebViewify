@@ -31,31 +31,18 @@ class DigitalAssetLinksGeneratorTest {
         }
 
         @Test
-        fun `generate with appLinks enabled includes handle_all_urls`() {
-            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"), includeAppLinks = true)
-            assertTrue(
-                json.contains("delegate_permission/common.get_login_creds"),
-                "Should contain get_login_creds relation"
-            )
-            assertTrue(
-                json.contains("delegate_permission/common.handle_all_urls"),
-                "Should contain handle_all_urls relation when appLinks enabled"
-            )
-            assertTrue(json.contains(APP_ID), "Should contain app ID")
-            assertTrue(json.contains(FINGERPRINT), "Should contain fingerprint")
-        }
-
-        @Test
-        fun `generate without appLinks does NOT include handle_all_urls`() {
-            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"), includeAppLinks = false)
+        fun `generate emits only get_login_creds relation`() {
+            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
             assertTrue(
                 json.contains("delegate_permission/common.get_login_creds"),
                 "Should contain get_login_creds relation"
             )
             assertTrue(
                 !json.contains("handle_all_urls"),
-                "Should NOT contain handle_all_urls when appLinks disabled"
+                "Should NOT contain handle_all_urls (appLinks removed)"
             )
+            assertTrue(json.contains(APP_ID), "Should contain app ID")
+            assertTrue(json.contains(FINGERPRINT), "Should contain fingerprint")
         }
     }
 
@@ -121,14 +108,13 @@ class DigitalAssetLinksGeneratorTest {
         }
 
         @Test
-        fun `generateWithFingerprints with appLinks`() {
+        fun `generateWithFingerprints emits only get_login_creds`() {
             val json = generator.generateWithFingerprints(
                 APP_ID,
                 listOf(FINGERPRINT, "11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55"),
-                listOf("exampleapp.example.com"),
-                includeAppLinks = true
+                listOf("exampleapp.example.com")
             )
-            assertTrue(json.contains("handle_all_urls"), "Should include handle_all_urls")
+            assertTrue(!json.contains("handle_all_urls"), "Should NOT include handle_all_urls (appLinks removed)")
             assertTrue(json.contains("get_login_creds"), "Should include get_login_creds")
         }
     }

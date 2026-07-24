@@ -298,18 +298,14 @@ class NavigationSecurityTest {
     }
 
     @Test
-    fun testDeepLinkWithAttackerUrlBlocked() {
-        val deepLinkIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://evil.com/phishing"))
-        val deepLinkUrl = deepLinkIntent.data.toString()
+    fun testActivityIsNotReachableByActionView() {
+        val actionViewIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/path"))
+        val resolved = context.packageManager.resolveActivity(actionViewIntent, 0)
 
-        assertFalse("Deep link to https://evil.com must fail allowlist",
-            allowlist.isAllowedForNavigation(deepLinkUrl))
-
-        val resolved = context.packageManager.resolveActivity(deepLinkIntent, 0)
-        if (resolved != null && resolved.activityInfo?.packageName == context.packageName) {
-            assertFalse("Even if MainActivity handles deep links, attacker URL must fail allowlist",
-                allowlist.isAllowedForNavigation(deepLinkUrl))
-        }
+        assertFalse(
+            "MainActivity should NOT be reachable via ACTION_VIEW intent (no BROWSABLE filter)",
+            resolved != null && resolved.activityInfo?.packageName == context.packageName
+        )
     }
 
     @Test

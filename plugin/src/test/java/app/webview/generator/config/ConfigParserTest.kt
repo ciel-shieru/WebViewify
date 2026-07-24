@@ -63,11 +63,6 @@ class ConfigParserTest {
           pullToRefresh: true
           offlineScreen: true
 
-        appLinks:
-          enabled: true
-          hosts:
-            - exampleapp.example.com
-
         signing:
           keyAlias: exampleapp-upload
     """.trimIndent()
@@ -130,9 +125,6 @@ class ConfigParserTest {
             assertTrue(config.nativeUi.pullToRefresh)
             assertTrue(config.nativeUi.offlineScreen)
 
-            assertTrue(config.appLinks.enabled)
-            assertEquals(listOf("exampleapp.example.com"), config.appLinks.hosts)
-
             assertEquals("exampleapp-upload", config.signing.keyAlias)
         }
 
@@ -186,9 +178,6 @@ class ConfigParserTest {
             assertFalse(config.nativeUi.topBar)
             assertTrue(config.nativeUi.pullToRefresh)
             assertTrue(config.nativeUi.offlineScreen)
-
-            assertFalse(config.appLinks.enabled)
-            assertEquals(emptyList<String>(), config.appLinks.hosts)
 
             assertNull(config.signing.keyAlias)
         }
@@ -317,9 +306,55 @@ class ConfigParserTest {
         }
 
         @Test
-        fun `missing appLinks section uses defaults`() {
-            val config = ConfigParser.parse(minimalConfig)
-            assertEquals(AppLinksConfig(), config.appLinks)
+        fun `parsing config with 'appLinks' key fails with ADR-0006 message`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                appLinks:
+                  enabled: false
+            """.trimIndent()
+            var thrown = false
+            try {
+                ConfigParser.parse(yaml)
+            } catch (e: IllegalArgumentException) {
+                thrown = true
+                kotlin.test.assertTrue(e.message!!.contains("appLinks"))
+                kotlin.test.assertTrue(e.message!!.contains("ADR-0006"))
+            }
+            kotlin.test.assertTrue(thrown, "Expected IllegalArgumentException for removed 'appLinks' key")
+        }
+
+        @Test
+        fun `parsing config with 'customTabs' key fails with ADR-0006 message`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                customTabs:
+                  enabled: false
+            """.trimIndent()
+            var thrown = false
+            try {
+                ConfigParser.parse(yaml)
+            } catch (e: IllegalArgumentException) {
+                thrown = true
+                kotlin.test.assertTrue(e.message!!.contains("customTabs"))
+                kotlin.test.assertTrue(e.message!!.contains("ADR-0006"))
+            }
+            kotlin.test.assertTrue(thrown, "Expected IllegalArgumentException for removed 'customTabs' key")
         }
 
         @Test
