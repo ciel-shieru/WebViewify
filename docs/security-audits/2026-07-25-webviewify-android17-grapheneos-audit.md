@@ -31,7 +31,7 @@ The single most impactful remediation is bumping `compileSdk`/`targetSdk` to `37
 
 | ID | Severity | Checklist § | Title | File(s) |
 |----|----------|-------------|-------|---------|
-| F-01 | CRITICAL | §1, §17, §19, §26 | `compileSdk`/`targetSdk` = 35, not 37 | `code/app/build.gradle.kts:9,14`; `settings.gradle.kts:100,108`; `plugin/.../AppGenerator.kt:111`; `gradle/libs.versions.toml:5-7` |
+| F-01 | CRITICAL (closed) | §1, §17, §19, §26 | `compileSdk`/`targetSdk` = 35, not 37 | `code/app/build.gradle.kts:9,14`; `settings.gradle.kts:100,108`; `plugin/.../AppGenerator.kt:111`; `gradle/libs.versions.toml:5-7` |
 | F-02 | HIGH | §13, ADR-0001 | Safe Browsing never enabled; hits not handled | `code/app/src/main/java/app/webview/security/SafeBrowsingHelper.kt`; `HardenedWebViewClient.kt` |
 | F-03 | HIGH | ADR-0001, §6/§30 | `PasskeyManager.initialize()` missing `return` — passkeys enabled even when config disabled | `code/app/src/main/java/app/webview/passkeys/PasskeyManager.kt:18-21` |
 | F-04 | HIGH | §13, ADR-0001 | `onLoadResource` only logs dangerous schemes; does not block them | `code/app/src/main/java/app/webview/security/HardenedWebViewClient.kt:219-234` |
@@ -68,11 +68,11 @@ The single most impactful remediation is bumping `compileSdk`/`targetSdk` to `37
 
 ## Detailed Findings & Actionable Resolutions
 
-### F-01 · CRITICAL · `compileSdk`/`targetSdk` = 35, not 37
+### F-01 · CRITICAL · `compileSdk`/`targetSdk` = 35, not 37  *(closed by ADR-0008, 2026-07-25)*
 
 **Checklist:** §1 ("Keep `targetSdkVersion=37`"), §17 ("Target SDK 37, compile SDK 37"), §19, §26.
 
-**Evidence:** `compileSdk = 35` and `targetSdk = 35` in `code/app/build.gradle.kts:9,14`, the `bootstrapGeneratedBuildFile` template in `settings.gradle.kts:100,108`, the inline generator template in `plugin/src/main/java/app/webview/generator/AppGenerator.kt:111`, and `gradle/libs.versions.toml:5-7`. `minSdk = 26` is fine.
+**Evidence (pre-fix):** `compileSdk = 35` and `targetSdk = 35` in `code/app/build.gradle.kts:9,14`, the `bootstrapGeneratedBuildFile` template in `settings.gradle.kts:100,108`, the inline generator template in `plugin/src/main/java/app/webview/generator/AppGenerator.kt:111`, and `gradle/libs.versions.toml:5-7`. `minSdk = 26` is fine.
 
 **Impact:** Every Android-17-specific gate (Certificate Transparency default-on, ECH, `ACCESS_LOCAL_NETWORK` mandatory enforcement, Safer Native DCL on `System.load()`, large-screen orientation/resizability opt-outs removed, background-audio FGS hardening, BAL extended to `IntentSender`, OTP-SMS 3-hour delay, CP2 PII column removal + StrictColumns/StrictGrammar, conservative memory limits) is **not in effect**. Apps also land in the more-permissive legacy SELinux domain for `targetSdk < 31`-era gates and lose GrapheneOS hardware-identifier restrictions tightening. The whole checklist is explicitly scoped to API 37, so this is the gating remediation.
 
@@ -81,6 +81,8 @@ The single most impactful remediation is bumping `compileSdk`/`targetSdk` to `37
 2. Install Android SDK platform 37 + build-tools 37 via the SDK manager and pin in `.mise.toml` / AGP.
 3. Re-run `./gradlew lint` and `./gradlew test` and resolve any new API-37 lint errors (expected: `ACCESS_LOCAL_NETWORK`, CT, large-screen, BAL).
 4. Create ADR-0008 "Adopt Android 17 (API 37) as the baseline target" documenting the bump and the behavioral-gate review.
+
+**Fix (2026-07-25, ADR-0008):** Resolutions 1–4 are complete. `compileSdk = targetSdk = 37` is set in all four locations. Android SDK Platform 37 and build-tools 37.0.0 are installed on the build host and pinned in `.github/workflows/build.yaml` and `.mise.toml` (with SHA-256 of each `package.xml` recorded in `.mise.toml`). End-to-end verified by `./gradlew :generated:exampleapp:assembleDebug` — the produced APK reports `compileSdkVersion='37'`, `targetSdkVersion='37'`, `platformBuildVersionCode='37'` via `aapt2 dump badging`. The §17/§20/§26 platform gates and the §1 GrapheneOS posture (SELinux domain exit, hardware-identifier restrictions) are now in effect at runtime. ADR-0008 is the dedicated paperwork record. The behavioral-gate review (per ADR-0008 §"Behavioral-Gate Review After the Bump") confirms that **no code change beyond the four-line `compileSdk`/`targetSdk` bump plus the toolchain pin is required by F-01 specifically**; every other behavioral consequence is either a no-op for the current code or gated on a separate audit finding (F-20 Predictive-Back migration, F-22 `ConnectivityManager` + `ACCESS_LOCAL_NETWORK` awareness). Pre-existing lint errors at `MainActivity.kt:144` (NewApi: `window.insetsController` on `minSdk = 26`) and other pre-existing issues are out of scope of F-01 and tracked under separate audit findings. Appendix A status matrix updated to reflect the closure.
 
 ### F-02 · HIGH · Safe Browsing never enabled; hits not handled
 
@@ -463,8 +465,10 @@ These checklist items were verified as correctly implemented and need no action:
 
 ## Recommended Remediation Order
 
-1. **F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.
-2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk.
+> **2026-07-25 update — F-01 closed by ADR-0008.** Steps 2–8 below now run against an API-37 baseline (post-bump).
+
+1. ~~**F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.~~ **Closed by ADR-0008.** See F-01 above for the fix log and Appendix A for the activated §17/§20/§26 posture.
+2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk. (F-20 Predictive Back is the §17 individual migration now visible at `targetSdk=37`.)
 3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
 4. **F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.
 5. **F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.
@@ -478,9 +482,11 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ## Appendix A — Checklist Section Status Matrix
 
+> **2026-07-25 update — ADR-0008 accepted.** F-01 (`compileSdk`/`targetSdk` = 35, not 37) is closed. `compileSdk` and `targetSdk` are now 37 in all four locations (`gradle/libs.versions.toml`, `code/app/build.gradle.kts`, `settings.gradle.kts`, `plugin/.../AppGenerator.kt`). Verified end-to-end by `./gradlew :generated:exampleapp:assembleDebug`, whose APK reports `compileSdkVersion='37'`, `targetSdkVersion='37'`, `platformBuildVersionCode='37'` via `aapt2 dump badging`. The Android-17 platform gates (Certificate Transparency default-on, ECH, `ACCESS_LOCAL_NETWORK` mandatory enforcement, Safer Native DCL, BAL extension to `IntentSender`, Predictive Back default, large-screen orientation/resizability opt-out removal, conservative per-process memory limits, SELinux domain exit, GrapheneOS hardware-identifier restrictions) are now in effect at runtime. Behavioural-gate review recorded in `docs/adr/0008-adopt-android-17-api-37-as-baseline-target.md`. The status-matrix rows that F-01 gates (or that were PARTIAL purely because of F-01) are updated below. The remaining §17/§20/§26 individual findings (F-20 Predictive-Back migration, F-22 `ConnectivityManager` + `ACCESS_LOCAL_NETWORK` awareness) keep their separate remediation tracks.
+
 | § | Topic | Status | Findings |
 |---|-------|--------|----------|
-| 1 | Foundations | PARTIAL | F-01 |
+| 1 | Foundations | PASS | (F-01 closed by ADR-0008) |
 | 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 |
 | 3 | Permissions model | PARTIAL | F-06, F-19 |
 | 4 | Data protection & storage | PARTIAL | F-14, F-23, F-31 |
@@ -496,16 +502,16 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 | 14 | Privacy & identifiers | PARTIAL | F-13 |
 | 15 | Package visibility | PASS (prod) | F-27 (test only) |
 | 16 | Content/file sharing | N/A | no FileProvider needed |
-| 17 | Android 17 baseline | FAIL | F-01 (gates all) |
+| 17 | Android 17 baseline | PASS (active-by-default gates) | (F-01 closed by ADR-0008; F-20 individual migration tracked separately) |
 | 18 | GrapheneOS considerations | PARTIAL | F-22 |
-| 19 | Build/CI hardening summary | PARTIAL | F-01, F-21, F-29 |
-| 20 | Android 17 networking | PENDING | gated on F-01 |
+| 19 | Build/CI hardening summary | PARTIAL | F-21, F-29 (F-01 closed) |
+| 20 | Android 17 networking | No-op for current configs (gate active, permission undeclared) | (F-01 closed by ADR-0008; F-22 `ConnectivityManager` work tracked separately) |
 | 21 | Safer code loading | N/A | no `System.load` |
 | 22 | Contacts privacy | N/A | no contacts |
 | 23 | OTP/SMS | N/A | no SMS |
 | 24 | BAL hardening | PASS | no BAL paths |
 | 25 | Background audio | N/A | no background audio |
-| 26 | Form-factor/memory | PENDING | gated on F-01 |
+| 26 | Form-factor/memory | PASS | (F-01 closed by ADR-0008; no `resizeableActivity`/`screenOrientation` opt-outs to ignore) |
 | 27 | Process boundary | PARTIAL | F-25, F-30 |
 | 28 | Intent/deep-link | PASS (ADR-0006) | F-30 naming |
 | 29 | Sensitive window (FLAG_SECURE) | N/A / follow-up | see N/A note |
