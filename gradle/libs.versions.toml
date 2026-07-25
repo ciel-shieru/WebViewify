@@ -1,33 +1,41 @@
 [versions]
-agp = "8.10.0"
-kotlin = "2.1.21"
-kotlinx-serialization = "1.8.0"
+agp = "9.3.1"
+kotlin = "2.4.10"
+kotlinx-serialization = "1.9.0"
 compileSdk = "37"
 minSdk = "26"
 targetSdk = "37"
-androidx-core = "1.15.0"
-androidx-appcompat = "1.7.0"
-material = "1.12.0"
-androidx-webkit = "1.14.0"
-androidx-credentials = "1.6.0-beta02"
-androidx-swiperefreshlayout = "1.1.0"
-junit5 = "5.12.2"
-mockito = "5.18.0"
-androidx-test-runner = "1.6.2"
-androidx-test-rules = "1.6.1"
-androidx-test-ext = "1.2.1"
-espresso = "3.6.1"
-uiautomator = "2.3.0"
-firebase-messaging = "24.1.1"
-compose-ui = "1.7.0"
-compose-material3 = "1.3.0"
-compose-foundation = "1.7.0"
-ui-viewbinding = "1.7.0"
+androidx-core = "1.19.0"
+androidx-appcompat = "1.7.1"
+material = "1.14.0"
+androidx-webkit = "1.16.0"
+androidx-credentials = "1.6.0"
+androidx-swiperefreshlayout = "1.2.0"
+androidx-activity = "1.13.0"
+androidx-activity-compose = "1.13.0"
+androidx-lifecycle = "2.11.0"
+compose-bom = "2026.06.01"
+compose-ui = "1.11.4"
+compose-material3 = "1.4.0"
+compose-foundation = "1.11.4"
+ui-viewbinding = "1.11.4"
+junit5 = "5.13.0"
+snakeyaml = "2.4"
+junit-platform = "1.13.0"
+mockito = "5.17.0"
+androidx-test-runner = "1.7.0"
+androidx-test-rules = "1.7.0"
+androidx-test-ext = "1.3.0"
+espresso = "3.7.0"
+uiautomator = "2.4.0"
 
 [libraries]
 # AndroidX Core
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidx-core" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "androidx-appcompat" }
+androidx-activity = { group = "androidx.activity", name = "activity", version.ref = "androidx-activity" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidx-activity-compose" }
+androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "androidx-lifecycle" }
 material = { group = "com.google.android.material", name = "material", version.ref = "material" }
 
 # AndroidX WebKit (passkeys / WebAuthn support)
@@ -35,7 +43,6 @@ androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "a
 
 # AndroidX Credentials (passkeys)
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "androidx-credentials" }
-androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "androidx-credentials" }
 
 # AndroidX SwipeRefreshLayout
 androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "androidx-swiperefreshlayout" }
@@ -44,12 +51,10 @@ androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "s
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 snakeyaml = { group = "org.yaml", name = "snakeyaml", version = "2.4" }
 
-# Firebase (optional, native push fallback)
-firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging", version.ref = "firebase-messaging" }
-
 # Testing
 junit5-jupiter = { group = "org.junit.jupiter", name = "junit-jupiter", version.ref = "junit5" }
 junit5-vintage = { group = "org.junit.vintage", name = "junit-vintage-engine", version.ref = "junit5" }
+junit-platform-launcher = { group = "org.junit.platform", name = "junit-platform-launcher", version.ref = "junit-platform" }
 mockito-core = { group = "org.mockito", name = "mockito-core", version.ref = "mockito" }
 mockito-kotlin = { group = "org.mockito.kotlin", name = "mockito-kotlin", version = "5.4.0" }
 kotlin-test = { group = "org.jetbrains.kotlin", name = "kotlin-test", version.ref = "kotlin" }
@@ -61,6 +66,7 @@ uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", versi
 espresso-idling-resource = { group = "androidx.test.espresso", name = "espresso-idling-resource", version.ref = "espresso" }
 
 # Jetpack Compose
+compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
 compose-ui = { group = "androidx.compose.ui", name = "ui", version.ref = "compose-ui" }
 compose-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "compose-material3" }
 compose-runtime = { group = "androidx.compose.runtime", name = "runtime", version.ref = "compose-ui" }
@@ -70,6 +76,5 @@ compose-ui-viewbinding = { group = "androidx.compose.ui", name = "ui-viewbinding
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 k-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

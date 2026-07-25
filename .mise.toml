@@ -6,11 +6,11 @@ env_generate = true
 # ANDROID_USER_HOME = "/path/to/user/.android-sdk"
 
 [tools]
-java = "temurin-17.0.19"
-gradle = "9.5.1"
+java = "temurin-21.0.11+10.0.LTS"
+gradle = "9.6.1"
 
 # ---------------------------------------------------------------------------
-# Android SDK toolchain pin (per ADR-0008).
+# Android SDK toolchain pin (per ADR-0008, ADR-0010).
 #
 # The Android SDK platform / build-tools packages are NOT installable via
 # mise. They are installed with `sdkmanager` from the Android command-line
