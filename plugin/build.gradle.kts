@@ -1,16 +1,21 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 buildscript {
-    val kotlinVersion = libs.versions.kotlin.get()
     dependencies {
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.21")
     }
 }
+
+val kotlinVersion = "2.1.21"
 
 plugins {
     id("java-library")
     id("java-gradle-plugin")
     id("maven-publish")
+}
+
+repositories {
+    mavenCentral()
 }
 
 apply(plugin = "org.jetbrains.kotlin.jvm")
@@ -36,14 +41,14 @@ gradlePlugin {
 }
 
 dependencies {
-    api(libs.snakeyaml)
+    api("org.yaml:snakeyaml:2.4")
     implementation(gradleApi())
-    implementation("org.jetbrains.kotlin:kotlin-stdlib")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
 
-    testImplementation(libs.junit5.jupiter)
-    testImplementation(libs.mockito.core)
-    testImplementation(libs.mockito.kotlin)
-    testImplementation(libs.kotlin.test)
+    testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
+    testImplementation("org.mockito:mockito-core:5.18.0")
+    testImplementation("org.mockito.kotlin:mockito-kotlin:5.4.0")
+    testImplementation("org.jetbrains.kotlin:kotlin-test:$kotlinVersion")
 }
 
 publishing {
@@ -62,4 +67,3 @@ publishing {
 tasks.withType<Test> {
     useJUnitPlatform()
 }
-

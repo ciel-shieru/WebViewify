@@ -4,16 +4,5 @@ plugins {
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.k.serialization) apply false
+    id("webviewify")
 }
-
-buildscript {
-    repositories {
-        mavenCentral()
-    }
-    dependencies {
-        classpath(files("plugin/build/libs/plugin.jar"))
-        classpath("org.yaml:snakeyaml:2.4")
-    }
-}
-
-apply(plugin = "webviewify")

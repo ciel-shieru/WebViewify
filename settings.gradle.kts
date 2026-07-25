@@ -18,7 +18,7 @@ dependencyResolutionManagement {
 rootProject.name = "WebViewify"
 
 include(":code:app")
-include(":plugin")
+includeBuild("plugin")
 
 val appsDir = file("apps")
 if (appsDir.isDirectory) {
@@ -186,7 +186,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui.viewbinding)
-    implementation("androidx.activity:activity-compose:1.8.2")
+    implementation("androidx.activity:activity-compose:1.13.0")
 
     testImplementation(libs.junit5.jupiter)
     testImplementation(libs.junit5.vintage)
