@@ -34,6 +34,7 @@ class SafeBrowsingHelper {
         return isFeatureSupported("SafeBrowsingHit")
     }
 
+    @android.annotation.SuppressLint("PrivateApi")
     private fun isFeatureSupported(feature: String): Boolean {
         return try {
             javaClass.classLoader?.let { cl ->

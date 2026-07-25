@@ -11,12 +11,15 @@ object WebViewHardening {
         val settings = webView.settings
         settings.javaScriptEnabled = getFromAppConfigBoolean("WEBVIEW_JAVASCRIPT_ENABLED", true)
         settings.domStorageEnabled = getFromAppConfigBoolean("WEBVIEW_DOM_STORAGE_ENABLED", true)
+        @Suppress("DEPRECATION")
         settings.databaseEnabled = getFromAppConfigBoolean("WEBVIEW_DATABASE_ENABLED", true)
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.mixedContentMode = getMixedContentMode()
         settings.allowFileAccess = getFromAppConfigBoolean("WEBVIEW_ALLOW_FILE_ACCESS", false)
         settings.allowContentAccess = getFromAppConfigBoolean("WEBVIEW_ALLOW_CONTENT_ACCESS", false)
+        @Suppress("DEPRECATION")
         settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
         settings.allowUniversalAccessFromFileURLs = false
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.setSupportMultipleWindows(false)

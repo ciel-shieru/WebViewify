@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Fallback PNG icons are not shown on API 26+ (adaptive icon is used). -->
+    <issue id="IconLauncherShape">
+        <ignore path="**/mipmap-*/ic_launcher.png" />
+    </issue>
+</lint>

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import androidx.core.net.toUri
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigSet
 
@@ -22,7 +23,9 @@ internal fun extractHost(url: String): String? {
     return host.ifEmpty { null }
 }
 
-class OriginAllowlist internal constructor(private val context: Context) {
+@android.annotation.SuppressLint("StaticFieldLeak")
+class OriginAllowlist internal constructor(context: Context) {
+    private val context: Context = context.applicationContext
 
     companion object {
         private const val TAG = "OriginAllowlist"
@@ -98,7 +101,7 @@ class OriginAllowlist internal constructor(private val context: Context) {
             return false
         }
 
-        val uri = Uri.parse(urlString)
+        val uri = urlString.toUri()
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
 

@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigString
@@ -126,10 +127,10 @@ class PushNotificationManager(
         if (origins.isNullOrEmpty()) return false
 
         return try {
-            val uri = android.net.Uri.parse("https://$origin")
+            val uri = "https://$origin".toUri()
             val host = uri.host?.lowercase()
             origins.any { allowed ->
-                val aUri = android.net.Uri.parse(allowed)
+                val aUri = allowed.toUri()
                 aUri.host?.lowercase() == host
             }
         } catch (e: Exception) {

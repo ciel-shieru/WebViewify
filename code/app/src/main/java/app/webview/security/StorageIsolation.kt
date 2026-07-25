@@ -28,9 +28,15 @@ object StorageIsolation {
         if (dataDir.isNullOrEmpty()) {
             return false
         }
+        @Suppress("SdCardPath")
         val expectedPrefix = "/data/user/0/${context.packageName}"
-        if (!dataDir.startsWith(expectedPrefix) && !dataDir.startsWith("/data/data/${context.packageName}")) {
-            return false
+        @Suppress("SdCardPath")
+        val fallbackPrefix = "/data/data/${context.packageName}"
+        if (!dataDir.startsWith(expectedPrefix) && !dataDir.startsWith(fallbackPrefix)) {
+            val appDataDir = context.applicationInfo.dataDir
+            if (!appDataDir.endsWith(context.packageName)) {
+                return false
+            }
         }
         return true
     }

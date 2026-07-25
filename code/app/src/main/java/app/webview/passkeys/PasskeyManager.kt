@@ -25,10 +25,12 @@ class PasskeyManager(private val webView: WebView) {
                 return Result.failure(SupportException("WEB_AUTHENTICATION feature not supported"))
             }
 
-            XWebSettingsCompat.setWebAuthenticationSupport(
-                webView.settings,
-                XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
-            )
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+                XWebSettingsCompat.setWebAuthenticationSupport(
+                    webView.settings,
+                    XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+                )
+            }
             Log.d(TAG, "Web authentication support enabled for app")
             Result.success(Unit)
         } catch (e: Exception) {
@@ -48,10 +50,12 @@ class PasskeyManager(private val webView: WebView) {
             return
         }
 
-        XWebSettingsCompat.setWebAuthenticationSupport(
-            webView.settings,
-            XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
-        )
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            XWebSettingsCompat.setWebAuthenticationSupport(
+                webView.settings,
+                XWebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+            )
+        }
     }
 
     private fun isConfigured(): Boolean {

@@ -98,21 +98,17 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    @Deprecated("Use onBackPressedDispatcher", ReplaceWith(""))
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (isPipMode) {
             super.onBackPressed()
-        } else {
-            val webChromeClient = this.webChromeClient
-            if (webChromeClient != null && webChromeClient.handleBackButtonFromVideo()) {
-                return
-            }
-            val webViewClient = this.webViewClient
-            if (webViewClient != null) {
-                webViewClient.handleBackNavigation()
-            } else {
-                super.onBackPressed()
-            }
+            return
         }
+        if (webChromeClient.handleBackButtonFromVideo()) {
+            return
+        }
+        webViewClient?.handleBackNavigation() ?: super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -138,10 +134,13 @@ class MainActivity : ComponentActivity() {
         return isPipEnabled
     }
 
+    @android.annotation.SuppressLint("NewApi")
     private fun handlePictureInPictureRectChanged(rect: android.graphics.Rect) {
         isPipMode = rect.width() < rect.height()
         if (!isPipMode) {
-            window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 

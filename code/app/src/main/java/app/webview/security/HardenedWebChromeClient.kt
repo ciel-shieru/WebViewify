@@ -3,6 +3,7 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.core.net.toUri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
@@ -83,21 +84,21 @@ class HardenedWebChromeClient(
         filePathCallback: ValueCallback<Array<android.net.Uri?>>,
         fileChooserParams: android.webkit.WebChromeClient.FileChooserParams
     ): Boolean {
-        val origin = webView.url?.let { android.net.Uri.parse(it).host } ?: ""
+        val origin = webView.url?.toUri()?.host ?: ""
 
         if (!isTrustedOrigin("https://$origin")) {
             Log.w(TAG, "File chooser denied for untrusted origin: $origin")
-            (filePathCallback as ValueCallback<Array<android.net.Uri>? >).onReceiveValue(null)
+            filePathCallback.onReceiveValue(null)
             return true
         }
 
         if (!isActivityResumed) {
             Log.w(TAG, "File chooser denied - activity not resumed")
-            (filePathCallback as ValueCallback<Array<android.net.Uri>? >).onReceiveValue(null)
+            filePathCallback.onReceiveValue(null)
             return true
         }
 
-        (filePathCallback as ValueCallback<Array<android.net.Uri>? >).onReceiveValue(null)
+        filePathCallback.onReceiveValue(null)
         return true
     }
 
