@@ -50,10 +50,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-repositories {
-    google()
-    mavenCentral()
-}
+// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
 tasks.configureEach {
     if (name !in listOf("generateWebViewApps", "pluginJar")) {
