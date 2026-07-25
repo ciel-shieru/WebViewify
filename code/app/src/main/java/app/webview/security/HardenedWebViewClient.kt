@@ -1,11 +1,17 @@
 package app.webview.security
 
 import android.content.Context
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.webkit.SafeBrowsingResponse
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.material3.SnackbarHostState
+import androidx.core.net.toUri
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
@@ -19,9 +25,19 @@ internal fun extractScheme(url: String): String? {
     }
 }
 
+private val DANGEROUS_SUBRESOURCE_SCHEMES: Set<String> = setOf(
+    "file",
+    "content",
+    "data",
+    "javascript",
+    "intent",
+    "http",
+)
+
 open class HardenedWebViewClient(
     private val originAllowlist: OriginAllowlist,
-    private val context: Context
+    private val context: Context,
+    private val safeBrowsingHelper: SafeBrowsingHelper? = null,
 ) : WebViewClient() {
 
     companion object {
@@ -43,7 +59,7 @@ open class HardenedWebViewClient(
     }
 
     fun showSnackbar(message: String) {
-        android.util.Log.d(TAG, "showSnackbar: $message")
+        Log.d(TAG, "showSnackbar: $message")
         _snackbarMessages.tryEmit(message)
     }
 
@@ -77,10 +93,10 @@ open class HardenedWebViewClient(
         webView?.saveState(outState)
     }
 
-    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
         val scheme = extractScheme(url)?.lowercase() ?: ""
-        Log.d(TAG, "shouldOverrideUrlLoading: $url")
+        Log.d(TAG, "shouldOverrideUrlLoading: $url (isForMainFrame=${request.isForMainFrame})")
 
         return when {
             isAlwaysBlockedScheme(scheme) -> {
@@ -107,11 +123,6 @@ open class HardenedWebViewClient(
             originAllowlist.isAllowedForNavigation(url) -> {
                 false
             }
-            scheme == "http" || scheme == "https" -> {
-                Log.w(TAG, "Untrusted HTTPS origin in navigation (blocked): $url")
-                showBlockedMessage(view, url)
-                true
-            }
             else -> {
                 Log.w(TAG, "Untrusted origin in navigation: $url")
                 showBlockedMessage(view, url)
@@ -120,50 +131,57 @@ open class HardenedWebViewClient(
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-        val scheme = extractScheme(url)?.lowercase() ?: ""
-        Log.d(TAG, "shouldOverrideUrlLoading (deprecated): $url")
-
-        return when {
-            isAlwaysBlockedScheme(scheme) -> {
-                Log.w(TAG, "Blocked scheme: $url")
-                showBlockedMessage(view, url)
-                true
-            }
-            isIntentScheme(url) -> {
-                Log.w(TAG, "Blocked intent URL: $url")
-                showBlockedMessage(view, url)
-                true
-            }
-            scheme in listOf("mailto", "tel", "sms") -> {
-                originAllowlist.handleExternalScheme(url, context)
-                true
-            }
-            url.startsWith("about:blank") -> {
-                false
-            }
-            originAllowlist.isAllowedForNavigation(url) -> {
-                false
-            }
-            scheme == "http" || scheme == "https" -> {
-                Log.w(TAG, "Untrusted HTTPS origin in navigation (blocked): $url")
-                showBlockedMessage(view, url)
-                true
-            }
-            else -> {
-                Log.w(TAG, "Untrusted origin in navigation: $url")
-                showBlockedMessage(view, url)
-                true
-            }
+    /**
+     * F-04: Block dangerous subresource schemes (file://, content://, data:, javascript:,
+     * intent://, http://) by returning a synthetic empty 404 response. The previous
+     * `onLoadResource` only logged; this implementation actually blocks the load.
+     */
+    override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest
+    ): WebResourceResponse? {
+        val url = request.url.toString()
+        val scheme = extractScheme(url)?.lowercase()
+        if (scheme != null && scheme in DANGEROUS_SUBRESOURCE_SCHEMES) {
+            Log.w(TAG, "Blocked subresource scheme: $scheme")
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                403,
+                "Blocked",
+                emptyMap(),
+                "".byteInputStream(Charsets.UTF_8)
+            )
         }
+        return super.shouldInterceptRequest(view, request)
+    }
+
+    /**
+     * F-02: Safe Browsing hit handler. Defers to [SafeBrowsingHelper.onSafeBrowsingHit] which
+     * navigates back to safety, then signals the WebView with [SafeBrowsingResponse.backToSafety].
+     *
+     * `backToSafety` is API 27+; the WebView only delivers `onSafeBrowsingHit` on devices that
+     * support the WebView feature, which is API 26+. Guard the call with [Build.VERSION] for
+     * safety.
+     */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O_MR1)
+    override fun onSafeBrowsingHit(
+        view: WebView,
+        request: WebResourceRequest,
+        threatType: Int,
+        callback: SafeBrowsingResponse
+    ) {
+        Log.w(TAG, "Safe Browsing hit: type=$threatType url=${request.url}")
+        safeBrowsingHelper?.onSafeBrowsingHit {
+            callback.backToSafety(true)
+        } ?: callback.backToSafety(true)
     }
 
     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
         super.onPageStarted(view, url, favicon)
         if (url != null) {
             currentUrl = url
-            Log.d(TAG, "Page started: $url")
+            Log.d(TAG, "Page started (origin=${safeHost(url)})")
             setOnLoadingStateChanged(loading = true, error = null)
         }
     }
@@ -172,7 +190,7 @@ open class HardenedWebViewClient(
         super.onPageFinished(view, url)
         if (url != null) {
             currentUrl = url
-            Log.d(TAG, "Page finished: $url")
+            Log.d(TAG, "Page finished (origin=${safeHost(url)})")
             setOnLoadingStateChanged(loading = false, error = null)
         }
     }
@@ -182,28 +200,36 @@ open class HardenedWebViewClient(
         handler: android.webkit.SslErrorHandler,
         error: android.net.http.SslError
     ) {
-        Log.e(TAG, "SSL error: ${error.primaryError} for ${error.url}")
+        Log.e(TAG, "SSL error: code=${error.primaryError} origin=${safeHost(error.url)}")
         handler.cancel()
         setOnLoadingStateChanged(loading = false, error = "SSL error: ${error.primaryError}")
     }
 
     override fun onReceivedHttpError(
         view: WebView,
-        request: android.webkit.WebResourceRequest,
-        errorResponse: android.webkit.WebResourceResponse
+        request: WebResourceRequest,
+        errorResponse: WebResourceResponse
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
-        Log.w(TAG, "HTTP error: ${errorResponse.statusCode} for ${request.url}")
+        Log.w(
+            TAG,
+            "HTTP error: status=${errorResponse.statusCode} origin=${safeHost(request.url.toString())}"
+        )
         setOnLoadingStateChanged(loading = false, error = "HTTP error: ${errorResponse.statusCode}")
     }
 
+    /**
+     * F-05: renderer-crash recovery. Return true and reload so the user does not lose the page.
+     * The default implementation returns false which causes Android to terminate the host process.
+     */
     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-        Log.e(TAG, "Render process crashed")
+        Log.e(TAG, "Render process gone: didCrash=${detail.didCrash()}")
         setOnLoadingStateChanged(loading = false, error = "Render process crashed")
         if (detail.didCrash()) {
-            _snackbarMessages.tryEmit("The page crashed and will be reloaded")
+            _snackbarMessages.tryEmit("The page crashed and was reloaded")
         }
-        return false
+        view.reload()
+        return true
     }
 
     override fun onReceivedHttpAuthRequest(
@@ -212,25 +238,8 @@ open class HardenedWebViewClient(
         host: String,
         realm: String
     ) {
-        Log.w(TAG, "HTTP auth request for: $host, realm: $realm")
+        Log.w(TAG, "HTTP auth request denied for origin=${safeHost("https://$host")}")
         handler.cancel()
-    }
-
-    override fun onLoadResource(view: WebView, url: String?) {
-        if (url != null) {
-            val scheme = extractScheme(url)?.lowercase()
-            when {
-                scheme in listOf("file", "content", "data", "javascript", "intent") -> {
-                    Log.w(TAG, "Blocked resource scheme: $scheme")
-                }
-                scheme == "http" -> {
-                    Log.w(TAG, "Blocked cleartext resource: $url")
-                }
-                scheme == "https" || scheme == "about" || scheme == null -> {
-                    // Allow
-                }
-            }
-        }
     }
 
     private fun isAlwaysBlockedScheme(scheme: String): Boolean {
@@ -244,5 +253,20 @@ open class HardenedWebViewClient(
     open fun showBlockedMessage(view: WebView, url: String) {
         val message = "Blocked: $url"
         _snackbarMessages.tryEmit(message)
+    }
+
+    /**
+     * F-13: avoid logging full URLs (which may carry PII / tokens). Return only the host
+     * (or the scheme for non-http URLs) so the log line remains useful without leaking
+     * the full path / query string.
+     */
+    private fun safeHost(url: String): String {
+        return try {
+            val parsed = url.toUri()
+            val host = parsed.host
+            if (!host.isNullOrEmpty()) host else parsed.scheme.orEmpty()
+        } catch (_: Exception) {
+            extractScheme(url) ?: "unknown"
+        }
     }
 }

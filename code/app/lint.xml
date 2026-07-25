@@ -4,4 +4,13 @@
     <issue id="IconLauncherShape">
         <ignore path="**/mipmap-*/ic_launcher.png" />
     </issue>
+    <!-- The runtime is GMS-free per ADR-0001. The Credential Manager API still works
+         on Android 14+ without androidx.credentials:credentials-play-services-auth,
+         and the audit's security posture forbids the GMS dependency. -->
+    <issue id="CredentialDependency" severity="ignore" />
+    <!-- Newer-version suggestions are advisory; the version catalog is curated via
+         the upgrade commit (ADR-0010) and a follow-up bump will move junit5,
+         mockito, kotlinx-serialization, and snakeyaml in a single change. -->
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
 </lint>

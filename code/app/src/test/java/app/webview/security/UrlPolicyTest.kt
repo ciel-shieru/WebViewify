@@ -252,32 +252,73 @@ class UrlPolicyTest {
     }
 
     @Nested
-    @DisplayName("Deprecated shouldOverrideUrlLoading")
-    inner class DeprecatedOverride {
+    @DisplayName("Dangerous subresource interception (F-04)")
+    inner class SubresourceInterception {
 
         @Test
-        fun `deprecated method blocks http`() {
-            val result = client.shouldOverrideUrlLoading(mock(), "http://example.com/")
-            assertTrue(result, "Deprecated method should also block http")
+        fun `shouldInterceptRequest blocks javascript scheme`() {
+            val request = mockRequest("javascript:void(0)")
+            val response = client.shouldInterceptRequest(mock(), request)
+            assertTrue(response != null, "javascript: subresource should be blocked")
+            assertTrue(response!!.statusCode == 403, "Blocked subresource must return 403")
         }
 
         @Test
-        fun `deprecated method allows about blank`() {
-            val result = client.shouldOverrideUrlLoading(mock(), "about:blank")
-            assertFalse(result, "Deprecated method should allow about:blank")
+        fun `shouldInterceptRequest blocks file scheme`() {
+            val request = mockRequest("file:///etc/passwd")
+            val response = client.shouldInterceptRequest(mock(), request)
+            assertTrue(response != null, "file:// subresource should be blocked")
         }
 
         @Test
-        fun `deprecated method blocks intent URLs`() {
-            val result = client.shouldOverrideUrlLoading(mock(), "intent://x#Intent;end")
-            assertTrue(result, "Deprecated method should block intent URLs")
+        fun `shouldInterceptRequest blocks data scheme`() {
+            val request = mockRequest("data:text/html,<h1>x</h1>")
+            val response = client.shouldInterceptRequest(mock(), request)
+            assertTrue(response != null, "data: subresource should be blocked")
         }
 
         @Test
-        fun `deprecated method allows allowed HTTPS`() {
-            whenever(mockAllowlist.isAllowedForNavigation("https://example.com/")).thenReturn(true)
-            val result = client.shouldOverrideUrlLoading(mock(), "https://example.com/")
-            assertFalse(result, "Deprecated method should allow allowed HTTPS")
+        fun `shouldInterceptRequest blocks intent scheme`() {
+            val request = mockRequest("intent://example.com#Intent;end")
+            val response = client.shouldInterceptRequest(mock(), request)
+            assertTrue(response != null, "intent: subresource should be blocked")
+        }
+
+        @Test
+        fun `shouldInterceptRequest passes through allowed https subresource`() {
+            val request = mockRequest("https://allowed.example.com/static/style.css")
+            val response = client.shouldInterceptRequest(mock(), request)
+            assertTrue(response == null, "Allowed https subresource should pass through")
+        }
+    }
+
+    @Nested
+    @DisplayName("Safe Browsing hit handling (F-02)")
+    inner class SafeBrowsingHit {
+
+        @Test
+        fun `onSafeBrowsingHit returns without throwing`() {
+            val request = mockRequest("https://malware.example.com/")
+            val callback: android.webkit.SafeBrowsingResponse = mock()
+            val view: android.webkit.WebView = mock()
+            whenever(view.canGoBack()).thenReturn(false)
+            client.onSafeBrowsingHit(view, request, 1, callback)
+            verify(callback).backToSafety(true)
+        }
+    }
+
+    @Nested
+    @DisplayName("Renderer crash recovery (F-05)")
+    inner class RendererCrashRecovery {
+
+        @Test
+        fun `onRenderProcessGone returns true and reloads`() {
+            val view: android.webkit.WebView = mock()
+            val detail: android.webkit.RenderProcessGoneDetail = mock()
+            whenever(detail.didCrash()).thenReturn(true)
+            val result = client.onRenderProcessGone(view, detail)
+            assertTrue(result, "Recovery must return true so the host process is not killed")
+            verify(view).reload()
         }
     }
 

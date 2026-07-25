@@ -33,13 +33,10 @@ fun getFromAppConfigStringNullable(fieldName: String): String? {
 fun getFromAppConfigList(fieldName: String): List<String>? {
     return try {
         val v = fieldFromAppConfig(fieldName)
-        android.util.Log.d("ConfigLoader", "Field $fieldName -> type=${v?.javaClass?.simpleName}, value=$v")
         if (v is Collection<*> && v.isNotEmpty()) {
             v.map { it.toString() }
         } else null
     } catch (e: Exception) {
-        android.util.Log.e("ConfigLoader", "ERROR reading field $fieldName: ${e.javaClass.simpleName}: ${e.message}")
-        android.util.Log.e("ConfigLoader", "STACKTRACE", e)
         null
     }
 }
@@ -51,21 +48,18 @@ fun getFromAppConfigSet(fieldName: String): Set<String>? {
             v.map { it.toString() }.toSet()
         } else null
     } catch (e: Exception) {
-        android.util.Log.e("ConfigLoader", "ERROR reading field $fieldName: ${e.javaClass.simpleName}: ${e.message}")
-        android.util.Log.e("ConfigLoader", "STACKTRACE", e)
         null
     }
 }
 
 private fun fieldFromAppConfig(fieldName: String): Any? {
-    try {
+    return try {
         val configClass = Class.forName("app.webview.config.AppConfig")
         val configObj = configClass.getField("INSTANCE").get(null)
         val field = configObj.javaClass.getDeclaredField(fieldName)
         field.isAccessible = true
-        return field.get(configObj)
+        field.get(configObj)
     } catch (e: Exception) {
-        android.util.Log.e("ConfigLoader", "fieldFromAppConfig($fieldName) failed: ${e.javaClass.simpleName}: ${e.message}", e)
         throw e
     }
 }

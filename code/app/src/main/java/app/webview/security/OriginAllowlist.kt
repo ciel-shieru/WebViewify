@@ -24,7 +24,7 @@ internal fun extractHost(url: String): String? {
 }
 
 @android.annotation.SuppressLint("StaticFieldLeak")
-class OriginAllowlist internal constructor(context: Context) {
+open class OriginAllowlist internal constructor(context: Context) {
     private val context: Context = context.applicationContext
 
     companion object {
@@ -48,8 +48,8 @@ class OriginAllowlist internal constructor(context: Context) {
         }
     }
 
-    private val allowedOrigins: List<String> = loadAllowedOrigins()
-    private val allowedSchemes: Set<String> = loadAllowedSchemes()
+    private val allowedOrigins: List<String> = runCatching { loadAllowedOrigins() }.getOrDefault(emptyList())
+    private val allowedSchemes: Set<String> = runCatching { loadAllowedSchemes() }.getOrDefault(emptySet())
 
     fun isAllowedOrigin(urlString: String): Boolean {
         if (urlString.isBlank()) return false
@@ -92,7 +92,7 @@ class OriginAllowlist internal constructor(context: Context) {
         val scheme = extractScheme(urlString)?.lowercase() ?: return false
 
         if (scheme == "http" || scheme == "https") {
-            Log.w(TAG, "Blocked https/http scheme in handleExternalScheme: $urlString")
+            Log.w(TAG, "Blocked https/http scheme in handleExternalScheme: origin=${safeHost(urlString)}")
             return false
         }
 
@@ -101,13 +101,37 @@ class OriginAllowlist internal constructor(context: Context) {
             return false
         }
 
-        val uri = urlString.toUri()
+        val uri = try {
+            urlString.toUri()
+        } catch (e: Exception) {
+            Log.w(TAG, "Malformed external scheme URI: origin=${safeHost(urlString)}", e)
+            return false
+        }
+
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
         intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        val pm = context.packageManager
+        val resolveInfos = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, android.content.pm.PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        if (resolveInfos.isEmpty()) {
+            Log.w(TAG, "No activity available to handle scheme: $scheme origin=${safeHost(urlString)}")
+            return false
+        }
 
         return try {
             context.startActivity(intent)
             true
+        } catch (e: android.content.ActivityNotFoundException) {
+            Log.w(TAG, "ActivityNotFoundException for scheme: $scheme", e)
+            false
+        } catch (e: SecurityException) {
+            Log.w(TAG, "SecurityException for scheme: $scheme", e)
+            false
         } catch (e: Exception) {
             Log.w(TAG, "Failed to handle external scheme: $scheme", e)
             false
@@ -117,17 +141,28 @@ class OriginAllowlist internal constructor(context: Context) {
     fun getAllowedOrigins(): List<String> = allowedOrigins
     fun getAllowedSchemes(): Set<String> = allowedSchemes
 
+    /**
+     * F-13: avoid logging full URLs (which may carry PII / tokens). Return only the host
+     * (or the scheme for non-http URLs) so the log line remains useful without leaking
+     * the full path / query string.
+     */
+    private fun safeHost(url: String): String {
+        return try {
+            val parsed = url.toUri()
+            val host = parsed.host
+            if (!host.isNullOrEmpty()) host else parsed.scheme.orEmpty()
+        } catch (_: Exception) {
+            extractScheme(url) ?: "unknown"
+        }
+    }
+
     private fun isHostAllowed(host: String): Boolean {
-        Log.d(TAG, "Checking host: $host against ${allowedOrigins.size} origins")
         for (allowedOrigin in allowedOrigins) {
             val pattern = allowedOrigin.trim().lowercase()
-            Log.d(TAG, "  Trying pattern: $pattern")
             if (matchesHostname(host, pattern)) {
-                Log.d(TAG, "    Match found!")
                 return true
             }
         }
-        Log.w(TAG, "    No match found for host: $host")
         return false
     }
 
@@ -145,11 +180,8 @@ class OriginAllowlist internal constructor(context: Context) {
     }
 
     private fun loadAllowedOrigins(): List<String> {
-        Log.d(TAG, "Loading allowed origins from AppConfig and prefs")
         val fromConfig = getFromAppConfigList("ALLOWED_ORIGINS")
-        Log.d(TAG, "  From AppConfig: $fromConfig")
         val fromPrefs = loadFromPrefs(ALLOWED_ORIGINS_KEY)
-        Log.d(TAG, "  From Prefs: $fromPrefs")
         return fromConfig ?: fromPrefs ?: emptyList()
     }
 

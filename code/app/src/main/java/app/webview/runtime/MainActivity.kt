@@ -2,17 +2,15 @@ package app.webview.runtime
 
 import android.os.Bundle
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
@@ -21,24 +19,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import kotlinx.coroutines.flow.collect
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
-import app.webview.config.getFromAppConfigBoolean
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
+import app.webview.config.getFromAppConfigBoolean
 import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
@@ -47,16 +42,36 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    companion object {
-        private const val STATE_WEBVIEW = "state_webview"
-    }
-
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
+    private var webViewClient: HardenedWebViewClient? = null
     private val webViewState = Bundle()
-    private var isPipEnabled = false
     private var isPipMode = false
+    private var isPipEnabled = false
+
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (isPipMode) {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                return
+            }
+            if (webChromeClient.handleBackButtonFromVideo()) {
+                return
+            }
+            val client = webViewClient
+            if (client != null && client.handleBackNavigation()) {
+                val wv = client.getWebView()
+                if (wv != null) {
+                    wv.post { wv.goBack() }
+                }
+            } else {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +81,9 @@ class MainActivity : ComponentActivity() {
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
-        webViewClient = HardenedWebViewClient(originAllowlist, this)
+        webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
+
+        onBackPressedDispatcher.addCallback(this, backCallback)
 
         enableEdgeToEdge()
 
@@ -98,19 +115,6 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    @Deprecated("Use onBackPressedDispatcher", ReplaceWith(""))
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (isPipMode) {
-            super.onBackPressed()
-            return
-        }
-        if (webChromeClient.handleBackButtonFromVideo()) {
-            return
-        }
-        webViewClient?.handleBackNavigation() ?: super.onBackPressed()
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webViewClient?.saveState(outState)
@@ -134,7 +138,7 @@ class MainActivity : ComponentActivity() {
         return isPipEnabled
     }
 
-    @android.annotation.SuppressLint("NewApi")
+    @android.annotation.SuppressLint("NewApi", "WrongConstant")
     private fun handlePictureInPictureRectChanged(rect: android.graphics.Rect) {
         isPipMode = rect.width() < rect.height()
         if (!isPipMode) {
@@ -143,9 +147,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    private var webViewClient: HardenedWebViewClient? = null
-    private var webView: android.webkit.WebView? = null
 
     private fun handleIntent(intent: Intent) {
         val startUrl = resources.getString(app.webview.runtime.R.string.start_url)
