@@ -524,3 +524,75 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 ---
 
 *End of audit. The reference checklist copy used for this audit is at `docs/security-audits/android17-grapheneos-security-checklist.md`.*
+
+---
+
+## Developer Checklist — All Audit Findings
+
+> **For project developers.** A single, sortable view of every finding raised by
+> this audit (F-01 … F-32), with the closure status of each. Use this to
+> (a) verify which findings are already fixed before opening a new PR, and
+> (b) identify the next remediation to pick up. Update the **Status** column
+> to `[x]` and the **Closed by** column when you ship a fix.
+>
+> **Status legend.** `[x]` = closed · `[ ]` = open · `[~]` = partially closed
+> (a follow-up fix is still required) · `[n/a]` = no longer applicable under
+> the current code (e.g. the original file was deleted as part of GMS-free
+> cleanup).
+
+### Critical
+
+- [x] **F-01** — `compileSdk`/`targetSdk` = 35, not 37. **Closed by [ADR-0008](0008-adopt-android-17-api-37-as-baseline-target.md)** (`fix(security): [SECURITY] bump compileSdk/targetSdk to 37 per ADR-0008`).
+
+### High
+
+- [x] **F-02** — Safe Browsing never enabled; hits not handled. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** (`fix(security): [SECURITY] close audit F-02/F-04/F-05/F-13/F-20/F-26 per ADR-0010`).
+- [ ] **F-03** — `PasskeyManager.initialize()` missing `return` (latent; F-09 wire-up not done). Open. Tracked in §Recommended Remediation Order step 4.
+- [x] **F-04** — `onLoadResource` only logs dangerous schemes. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — moved to `shouldInterceptRequest` returning a 403 `WebResourceResponse`.
+- [x] **F-05** — `onRenderProcessGone` returns `false` (crash). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — now returns `true` and calls `view.reload()`.
+- [ ] **F-06** — `isResourceAllowed` maps `PermissionRequest` resources against URI schemes. Open. Tracked in §Recommended Remediation Order step 2.
+- [x] **F-07** — GMS-only `credentials-play-services-auth` + Firebase dependency. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both removed; `androidx.credentials:credentials` (GMS-free) is the sole Credentials dependency.
+- [ ] **F-08** — Generated manifest emits invalid `android:pictureInPictureMode` attribute. Open. Tracked in §Recommended Remediation Order step 2.
+
+### Medium
+
+- [ ] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. Open. ADR-0009 ("Passkey/Push runtime wiring") is the dedicated ADR; not addressed in this batch.
+- [~] **F-10** — `WebViewHardening.applyHardening` ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config. Partially closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) — `WEBVIEW_SAFE_BROWSING` is now honoured via `WebSettingsCompat.setSafeBrowsingEnabled`. `allowThirdPartyCookies` (in `CookiePolicy.applyDefaults`) and `enableDownloads` (no consumer yet) remain.
+- [ ] **F-11** — `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config. Open. Tracked in §Recommended Remediation Order step 5.
+- [ ] **F-12** — `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called. Open. Tracked in §Recommended Remediation Order step 6.
+- [x] **F-13** — Full URLs / origins logged via `Log.d` (PII risk). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `safeHost(url)` helper now logs only the host (or scheme); verbose `Log.d` per-pattern spam removed from `OriginAllowlist`; reflection-failure stack-trace logging removed from `ConfigLoader`.
+- [x] **F-14** — No `android:dataExtractionRules` (Android 12+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both the runtime and the generator templates now reference `@xml/data_extraction_rules` for both `dataExtractionRules` and `fullBackupContent`.
+- [x] **F-15** — `androidx.credentials` at `1.6.0-beta02` (beta). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — bumped to `1.6.0` stable.
+- [x] **F-16** — Stale Compose BOM `2024.09.00` / `activity-compose:1.8.2` hardcoded. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — Compose BOM is now catalog-managed (`2026.06.01`); `activity-compose` is `1.13.0` via the catalog; the inline generator template no longer hardcodes coordinates.
+- [ ] **F-17** — `PushNotificationManager` permission callback flow broken. Open. Tracked in §Recommended Remediation Order step 5.
+- [ ] **F-18** — `assetlinks.json` ships with all-zeros placeholder fingerprint. Open. Tracked in §Recommended Remediation Order step 7.
+- [ ] **F-19** — `ConfigValidator` missing wildcard-host, push-requirements, permissions-list, passkey-cert rules. Open. Tracked in §Recommended Remediation Order step 5.
+- [x] **F-20** — Deprecated `onBackPressed`; no Predictive Back dispatch. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `MainActivity` migrated to `OnBackPressedDispatcher` + `OnBackPressedCallback`.
+- [ ] **F-21** — No `baseline-profile.txt`; no guaranteed AOT path. Open. Tracked in §Recommended Remediation Order step 6.
+- [ ] **F-22** — No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`). Open. Tracked in §Recommended Remediation Order step 6.
+
+### Low
+
+- [x] **F-23** — `android:fullBackupContent="false"` is invalid (expects resource ref). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both the runtime and the generator now use `android:fullBackupContent="@xml/data_extraction_rules"`.
+- [~] **F-24** — `ConfigLoader` reflection with `isAccessible=true` on generated `AppConfig` (fragile). Partially mitigated by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (the constructor failure now degrades to empty lists instead of throwing); a proper refactor (inject a `ConfigSource` interface) is filed as a follow-up in ADR-0010 §"Follow-up work" (required to fix the unit-test JVM attach issue).
+- [ ] **F-25** — `permissionCallbacks` mutable map not thread-safe. Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-26** — `handleExternalScheme` uses implicit intent (acceptable for mailto/tel, but unguarded on 14+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `queryIntentActivities` precheck + separate `ActivityNotFoundException` / `SecurityException` catch; manifest also gets a `<queries>` block for the three schemes.
+- [ ] **F-27** — `androidTest` manifest declares `QUERY_ALL_PACKAGES`/`DUMP` (test-only, acceptable). Open. Tracked in §Recommended Remediation Order step 8.
+- [ ] **F-28** — Wildcard host validation absent; wildcard origins rejected by regex. Open. Tracked in §Recommended Remediation Order step 8.
+- [ ] **F-29** — No `StrictMode` (`detectActivityStarts`/`detectNonSdkApiUsage`) in CI/emulator runs. Open. Tracked in §Recommended Remediation Order step 8.
+- [ ] **F-30** — `handleIntent(intent)` ignores its `Intent` argument. Open. Tracked in §Recommended Remediation Order step 8.
+- [ ] **F-31** — `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op. Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-32** — `firebase-messaging` (GMS) entry retained in version catalog. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — library entry + version pin removed; runtime never imports Firebase.
+
+### Status Summary
+
+| Severity | Total | Closed by this batch (ADR-0010) | Closed previously (ADR-0008) | Still open |
+|---|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 1 (F-01) | 0 |
+| HIGH | 7 | 4 (F-02, F-04, F-05, F-07) | 0 | 3 (F-03, F-06, F-08) |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
+| **Total** | **32** | **12** | **1** | **19** |
+
+Closed in this batch: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 1 partial (F-10, F-24).
+Cumulative (post-ADR-0008 + post-ADR-0010): 13 / 32 closed.
