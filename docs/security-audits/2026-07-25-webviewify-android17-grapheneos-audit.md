@@ -1,0 +1,520 @@
+# WebViewify Security Audit — Android 17 / GrapheneOS Checklist
+
+- **Date:** 2026-07-25
+- **Auditor:** `THE_REPO_OWNER` (ai-assistant, glm-5.2)
+- **Scope:** Entire `WebViewify` codebase at `HEAD` — runtime (`code/app/`), Gradle plugin generator (`plugin/`), build configuration (`build.gradle.kts`, `settings.gradle.kts`, `gradle/libs.versions.toml`), per-app configs (`apps/*/config.yaml`), manifests, ADRs, and tests.
+- **Reference checklist:** `docs/security-audits/android17-grapheneos-security-checklist.md` (copy of `https://example.com/android17-grapheneos-security-checklist.md`, made for this audit).
+- **Methodology:** Static review of every Kotlin/XML/YAML/build file in the repository against all 34 checklist sections plus Appendices A–D; cross-referenced against `AGENTS.md` ADR-0001 objectives. Findings validated by `grep` and by reading call sites.
+
+> Severity scale used below: **CRITICAL** (exploitable or violates a core ADR invariant) · **HIGH** (real security gap, likely exploitable or a documented feature is silently broken/insecure) · **MEDIUM** (hardening miss or latent bug) · **LOW** (hygiene / forward-compat) · **N/A** (not applicable to this codebase).
+
+---
+
+## Executive Summary
+
+The codebase is a memory-safe Kotlin application with **no native code** and a deliberately small attack surface (one exported launcher activity, no services/receivers/providers, no JS bridges, `usesCleartextTraffic=false`, `allowBackup=false`, no `sharedUserId`, no analytics/tracking SDKs). The baseline sandbox posture is good and most of ADR-0001's navigation/cookie/network policy is correctly implemented.
+
+However the audit found **32 actionable findings**, including:
+
+- **1 CRITICAL** — `targetSdk`/`compileSdk` are `35` (Android 15), not `37` (Android 17). The entire checklist is scoped to API 37; nearly every §17/§20–§26 behavior is gated on `targetSdk=37` and is therefore not in effect.
+- **7 HIGH** — Passkey opt-in is silently bypassed by a missing `return`; Safe Browsing is never actually enabled nor are hits handled; `onLoadResource` only logs dangerous schemes instead of blocking them; renderer-crash recovery returns `false` (crashes the app instead of recovering); the Chrome-client permission gate compares WebView `PermissionRequest` resources against URI *schemes* (broken logic); a GMS-only dependency (`credentials-play-services-auth`) plus a Firebase entry are present despite the GMS-free objective; the generated manifest emits an invalid `android:pictureInPictureMode` attribute (PiP silently non-functional).
+- **14 MEDIUM** — Passkey/Push/UserData managers are never instantiated at runtime (documented features are dead code); WebView hardening ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config; cookie policy hardcodes third-party cookies off; `setDataDirectorySuffix`/`disableWebView`/`applyDebugSettings` defined but never called; URLs/PII logged at debug level; no `dataExtractionRules`; stale/beta dependency versions; notification permission callback flow is broken; `assetlinks.json` ships with an all-zeros fingerprint; config validator misses wildcard/push/permissions rules; deprecated `onBackPressed` (no Predictive Back); no baseline profile; no GrapheneOS network-toggle resilience.
+- **10 LOW** — stringly-typed reflection config loader; non-thread-safe `permissionCallbacks` map; implicit external intent for `mailto:`/`tel:`; test manifest uses `QUERY_ALL_PACKAGES`/`DUMP` (acceptable for instrumentation); wildcard host validation absent; no `StrictMode` in CI; `fullBackupContent="false"` is an invalid value; `handleIntent` ignores its `Intent` argument; `onRestoreInstanceState` no-op; typo'd `app:app:name` in ADR-0001 examples leaking into generated `applicationId` examples (documentation only).
+- **Sections confirmed PASS** are listed in §"Compliant baseline" below.
+- **Sections N/A** (no native code, no SMS, no contacts, no file sharing, no biometric-gated secrets): checklist §11 (native mitigations), §21 (Safer Native DCL), §22 (Contact Picker), §23 (OTP/SMS), §25 (background audio), §32 (native memory), §33 (Room/SQLCipher — no app DB). These are recorded as N/A rather than PASS.
+
+The single most impactful remediation is bumping `compileSdk`/`targetSdk` to `37` in **four** locations and then re-evaluating the §17 behavioral gates. The next most impactful cluster is making Safe Browsing actually work, fixing the passkey opt-in bug, and wiring the dead-code managers (or deleting them per ADR-0001's "remove code that isn't necessary").
+
+---
+
+## Findings Summary
+
+| ID | Severity | Checklist § | Title | File(s) |
+|----|----------|-------------|-------|---------|
+| F-01 | CRITICAL | §1, §17, §19, §26 | `compileSdk`/`targetSdk` = 35, not 37 | `code/app/build.gradle.kts:9,14`; `settings.gradle.kts:100,108`; `plugin/.../AppGenerator.kt:111`; `gradle/libs.versions.toml:5-7` |
+| F-02 | HIGH | §13, ADR-0001 | Safe Browsing never enabled; hits not handled | `code/app/src/main/java/app/webview/security/SafeBrowsingHelper.kt`; `HardenedWebViewClient.kt` |
+| F-03 | HIGH | ADR-0001, §6/§30 | `PasskeyManager.initialize()` missing `return` — passkeys enabled even when config disabled | `code/app/src/main/java/app/webview/passkeys/PasskeyManager.kt:18-21` |
+| F-04 | HIGH | §13, ADR-0001 | `onLoadResource` only logs dangerous schemes; does not block them | `code/app/src/main/java/app/webview/security/HardenedWebViewClient.kt:219-234` |
+| F-05 | HIGH | ADR-0001, §2 | `onRenderProcessGone` returns `false` — app crashes instead of recovering | `HardenedWebViewClient.kt:200-207` |
+| F-06 | HIGH | §3, §13, ADR-0001 | `isResourceAllowed` compares `PermissionRequest` resources against URI schemes (broken) | `HardenedWebChromeClient.kt:215-217` |
+| F-07 | HIGH | §30, ADR-0001 | GMS-only `credentials-play-services-auth` + Firebase dependency present | `code/app/build.gradle.kts:78`; `settings.gradle.kts:179`; `AppGenerator.kt:189`; `libs.versions.toml:21,38,48` |
+| F-08 | HIGH | §10 | Generated manifest emits invalid `android:pictureInPictureMode` attribute | `plugin/.../ManifestGenerator.kt:29` |
+| F-09 | MEDIUM | ADR-0001 | `PasskeyManager`/`PushNotificationManager`/`UserDataManager` never instantiated at runtime | `code/app/src/main/java/app/webview/runtime/MainActivity.kt` |
+| F-10 | MEDIUM | §13, ADR-0001 | `WebViewHardening.applyHardening` ignores `safeBrowsing`, `allowThirdPartyCookies`, `enableDownloads` config | `WebViewHardening.kt:10-31` |
+| F-11 | MEDIUM | §4, ADR-0001 | `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config | `cookie/CookiePolicy.kt:8-12` |
+| F-12 | MEDIUM | §2, ADR-0001 | `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called | `WebViewHardening.kt:33-49`; `MainActivity.kt` |
+| F-13 | MEDIUM | §14, ADR-0001 | Full URLs and origins logged via `Log.d` (may contain tokens/PII) | `HardenedWebViewClient.kt`, `OriginAllowlist.kt`, `ConfigLoader.kt` |
+| F-14 | MEDIUM | §4, §17, §31 | No `android:dataExtractionRules` (Android 12+) | `code/app/src/main/AndroidManifest.xml`; `ManifestGenerator.kt` |
+| F-15 | MEDIUM | §30, AGENTS | `androidx.credentials` at `1.6.0-beta02` (beta), not stable `1.6.0` | `gradle/libs.versions.toml:12` |
+| F-16 | MEDIUM | AGENTS | Stale Compose BOM `2024.09.00` / `activity-compose:1.8.2` hardcoded in generated builds | `AppGenerator.kt:193,199`; `settings.gradle.kts:183,189` |
+| F-17 | MEDIUM | §3, §10, §25 | `PushNotificationManager` permission callback flow broken (callbacks stored as `null`) | `push/PushNotificationManager.kt:113-122` |
+| F-18 | MEDIUM | §12, ADR-0001 | `assetlinks.json` ships with all-zeros placeholder fingerprint | `WebViewifyPlugin.kt:229`; `AppGenerator.kt` |
+| F-19 | MEDIUM | ADR-0001 | `ConfigValidator` missing wildcard-host, push-requirements, permissions-list, passkey-cert validation | `plugin/.../config/ConfigValidator.kt` |
+| F-20 | MEDIUM | §17 | Deprecated `onBackPressed`; no Predictive Back dispatch | `MainActivity.kt:101-116` |
+| F-21 | MEDIUM | §12, §19 | No `baseline-profile.txt`; no guaranteed AOT path | repo root / build files |
+| F-22 | MEDIUM | §18, §20 | No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`) | runtime |
+| F-23 | LOW | §12, §31 | `android:fullBackupContent="false"` is invalid (expects resource ref) | `ManifestGenerator.kt:41` |
+| F-24 | LOW | §11, §27 | `ConfigLoader` reflection with `isAccessible=true` on generated `AppConfig` (fragile) | `config/ConfigLoader.kt:60-69` |
+| F-25 | LOW | §27 | `permissionCallbacks` mutable map not thread-safe | `PushNotificationManager.kt:140` |
+| F-26 | LOW | §9, §17 | `handleExternalScheme` uses implicit intent (acceptable for mailto/tel, but unguarded on 14+) | `OriginAllowlist.kt:102` |
+| F-27 | LOW | §15 | androidTest manifest declares `QUERY_ALL_PACKAGES`/`DUMP` (test-only, acceptable) | `code/app/src/androidTest/AndroidManifest.xml:6-7` |
+| F-28 | LOW | ADR-0001 | Wildcard host validation absent; wildcard origins rejected by regex (inconsistent) | `ConfigValidator.kt`; `OriginAllowlist.kt:131-142` |
+| F-29 | LOW | §34 | No `StrictMode` (`detectActivityStarts`/`detectNonSdkApiUsage`) in CI/emulator runs | not present |
+| F-30 | LOW | §27 | `handleIntent(intent)` ignores its `Intent` argument, always loads `start_url` (misnamed) | `MainActivity.kt:151-156` |
+| F-31 | LOW | §4, AGENTS | `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op (state restore incomplete) | `MainActivity.kt:118-125` |
+| F-32 | LOW | §30, AGENTS | `firebase-messaging` (GMS) entry retained in version catalog | `gradle/libs.versions.toml:21,48` |
+
+---
+
+## Detailed Findings & Actionable Resolutions
+
+### F-01 · CRITICAL · `compileSdk`/`targetSdk` = 35, not 37
+
+**Checklist:** §1 ("Keep `targetSdkVersion=37`"), §17 ("Target SDK 37, compile SDK 37"), §19, §26.
+
+**Evidence:** `compileSdk = 35` and `targetSdk = 35` in `code/app/build.gradle.kts:9,14`, the `bootstrapGeneratedBuildFile` template in `settings.gradle.kts:100,108`, the inline generator template in `plugin/src/main/java/app/webview/generator/AppGenerator.kt:111`, and `gradle/libs.versions.toml:5-7`. `minSdk = 26` is fine.
+
+**Impact:** Every Android-17-specific gate (Certificate Transparency default-on, ECH, `ACCESS_LOCAL_NETWORK` mandatory enforcement, Safer Native DCL on `System.load()`, large-screen orientation/resizability opt-outs removed, background-audio FGS hardening, BAL extended to `IntentSender`, OTP-SMS 3-hour delay, CP2 PII column removal + StrictColumns/StrictGrammar, conservative memory limits) is **not in effect**. Apps also land in the more-permissive legacy SELinux domain for `targetSdk < 31`-era gates and lose GrapheneOS hardware-identifier restrictions tightening. The whole checklist is explicitly scoped to API 37, so this is the gating remediation.
+
+**Resolution:**
+1. Set `compileSdk = 37` and `targetSdk = 37` in `code/app/build.gradle.kts`, `settings.gradle.kts` (`bootstrapGeneratedBuildFile`), `plugin/src/main/java/app/webview/generator/AppGenerator.kt` (inline template), and `gradle/libs.versions.toml` (`compileSdk`/`targetSdk`).
+2. Install Android SDK platform 37 + build-tools 37 via the SDK manager and pin in `.mise.toml` / AGP.
+3. Re-run `./gradlew lint` and `./gradlew test` and resolve any new API-37 lint errors (expected: `ACCESS_LOCAL_NETWORK`, CT, large-screen, BAL).
+4. Create ADR-0008 "Adopt Android 17 (API 37) as the baseline target" documenting the bump and the behavioral-gate review.
+
+### F-02 · HIGH · Safe Browsing never enabled; hits not handled
+
+**Checklist:** §13; ADR-0001 ("WebView Safe Browsing is enabled when supported… Safe Browsing hits are handled by navigating back to safety").
+
+**Evidence:** `SafeBrowsingHelper.enable()` only calls `isFeatureSupported("SafeBrowsing")` and stores `webView`/`isEnabled`; it never calls `WebSettingsCompat.setSafeBrowsingEnabled(webView.settings, true)`. `grep` for `setSafeBrowsingEnabled`, `onSafeBrowsingHit`, `startSafeBrowsing` in `code/app/src/main` returns **no matches**. `HardenedWebViewClient` does not override `onSafeBrowsingHit`.
+
+**Note on GMS:** The checklist's §13 claim "SafeBrowsing is not available without GMS" refers to the *Google Safe Browsing service*. AndroidX WebView's `WebSettingsCompat.setSafeBrowsingEnabled` uses the WebView provider's own implementation (Vanadium on GrapheneOS ships one), which is **not** GMS-dependent. ADR-0001 explicitly requires enabling it when supported, which is the correct posture for this template.
+
+**Impact:** A documented security control is advertised but not applied; the ADR-0001 invariant "hits handled by navigating back to safety" is unimplemented. The `WEBVIEW_SAFE_BROWSING` config flag is generated into `AppConfig` but ignored at runtime.
+
+**Resolution:**
+1. In `SafeBrowsingHelper.enable`, after the support check, call `androidx.webkit.WebSettingsCompat.setSafeBrowsingEnabled(webView.settings, true)` (guarded by `WebViewFeature.isFeatureSupported(SAFE_BROWSING_HIT)`).
+2. Override `onSafeBrowsingHit(view, request, threatType, callback)` in `HardenedWebViewClient` to call `view.goBack()` then `callback.backToSafety()` (or `callback.proceed()` only after navigating back), and surface a snackbar.
+3. Read `WEBVIEW_SAFE_BROWSING` from `AppConfig` in `WebViewHardening.applyHardening` so the config flag is honored.
+4. Add a unit test asserting `setSafeBrowsingEnabled(true)` is invoked and an E2E test with a known Safe Browsing test URL (`https://safebrowsing.google.com/safebrowsing/...` or the standard test vectors) verifying back-to-safety.
+
+### F-03 · HIGH · `PasskeyManager.initialize()` missing `return` — passkeys enabled when config disabled
+
+**Checklist:** §6/§30; ADR-0001 ("Passkeys… opt-in via config, not enabled by default"); AGENTS.md ("Opt-in features").
+
+**Evidence:** `code/app/src/main/java/app/webview/passkeys/PasskeyManager.kt:18-21`:
+```kotlin
+if (!isConfigured()) {
+    Log.d(TAG, "Passkeys not enabled in config, skipping initialization")
+    Result.success(Unit)   // <-- NOT returned; execution falls through
+}
+```
+Because the `Result.success(Unit)` is not returned, control proceeds to `isSupported()` and, on success, to `XWebSettingsCompat.setWebAuthenticationSupport(webView.settings, WEB_AUTHENTICATION_SUPPORT_FOR_APP)`. A config with `passkeys.enabled: false` would still enable WebView WebAuthn support whenever the device supports it — violating the opt-in principle.
+
+**Mitigating context:** `PasskeyManager` is never instantiated from `MainActivity` (see F-09), so the bug is latent today. It becomes exploitable the moment the manager is wired up.
+
+**Resolution:**
+1. Change line 20 to `return Result.success(Unit)`.
+2. Add a unit test invoking `initialize()` with `PASSKEYS_ENABLED=false` and asserting `setWebAuthenticationSupport` is **not** called (use a mock `WebView`/`WebSettings`).
+3. Verify `setupWebView(webView)` also short-circuits on `!isConfigured()` (it already does — keep).
+
+### F-04 · HIGH · `onLoadResource` only logs dangerous schemes; does not block them
+
+**Checklist:** §13 ("Block mixed content in WebView", "Do not load untrusted URLs in a privileged WebView with file/cookie access"); ADR-0001 Navigation Policy.
+
+**Evidence:** `HardenedWebViewClient.onLoadResource` (`HardenedWebViewClient.kt:219-234`) inspects the scheme and `Log.w`s `file`, `content`, `data`, `javascript`, `intent`, and `http` resources, but the function is `void` and has no mechanism to cancel the request — the resource still loads. ADR-0002 incorrectly characterises this as "implicitly blocks"; it does not.
+
+**Impact:** A first-party page (or a third-party frame it embeds) that references `file:///`, `content://`, `data:`, or `javascript:` resources will still fetch them after the log line. `allowFileAccess`/`allowContentAccess` are false by default which provides partial mitigation via `WebSettings`, but `data:`/`javascript:` and mixed-content `http:` subresources are not blocked at the network layer by this method.
+
+**Resolution:**
+1. `onLoadResource` cannot cancel loads; the correct primitives are `shouldInterceptRequest` (return a `WebResourceResponse` with `null` body / 403 for blocked schemes) or rely on `WebSettings` flags plus `network_security_config`. Add a `shouldInterceptRequest` override that returns an empty `WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)` for `file`, `content`, `data`, `javascript`, `intent`, and `http` schemes (and for `https` outside `allowedOrigins` if strict subresource containment is desired).
+2. Reconcile ADR-0002's "implicitly blocks" wording with the actual implementation in a documentation fix.
+3. Add an E2E test that loads a page referencing `data:text/html,...` and `file:///` subresources and asserts they do not reach the network/filesystem.
+
+### F-05 · HIGH · `onRenderProcessGone` returns `false` — app crashes instead of recovering
+
+**Checklist:** §2, ADR-0001 ("Renderer termination is handled by destroying the dead WebView instance and creating a new one").
+
+**Evidence:** `HardenedWebViewClient.onRenderProcessGone` (`HardenedWebViewClient.kt:200-207`) emits a snackbar and `return false`. Per the Android `WebViewClient` contract, returning `false` lets the OS perform its default action (which is to crash the app process for an embedding activity). ADR-0001 requires destroying the dead WebView and creating a new one.
+
+**Resolution:**
+1. `return true` from `onRenderProcessGone` to indicate the app handled it.
+2. In the override, destroy the dead `WebView` (`view.destroy()`), remove it from its parent, and create a fresh `WebView` re-using `WebViewHardening.applyHardening` + `CookiePolicy.applyDefaults` + `SafeBrowsingHelper.enable` + re-attach the clients (factor the `onWebViewReady` block in `MainActivity` into a reusable rebinder).
+3. Add an E2E test that kills the renderer (`WebView` test API or `adb shell am kill`) and asserts the app recovers to `start_url` without crashing.
+
+### F-06 · HIGH · `isResourceAllowed` compares `PermissionRequest` resources against URI schemes (broken)
+
+**Checklist:** §3, §13; ADR-0001 ("Permission requests… grant only when the requesting origin is HTTPS, is in `allowedOrigins`… and requests only resources enabled in the app config").
+
+**Evidence:** `HardenedWebChromeClient.isResourceAllowed` (`HardenedWebChromeClient.kt:215-217`) checks `originAllowlist.getAllowedSchemes().contains(resource.lowercase())`. `PermissionRequest getResources()` returns constants such as `PermissionRequest.RESOURCE_VIDEO_CAPTURE` (`"android.webkit.resource.VIDEO_CAPTURE"`), `RESOURCE_AUDIO_CAPTURE`, `RESOURCE_PROTECTED_MEDIA_ID`, **not** URI schemes. `allowedSchemes` is `{"mailto", "tel", ...}`. The intersection is therefore always empty, so `onPermissionRequest` denies **every** request. ADR-0002 flags this as a security gap but it remains unfixed.
+
+**Impact:** Camera/microphone/protected-media permission requests are denied by accident (secure-by-bug). If a config ever adds `camera`/`microphone` to `allowedSchemes` (a plausible mistake given the naming), the comparison still fails; the *intended* mechanism (mapping config `permissions` shorthand `camera`/`microphone` to `RESOURCE_VIDEO_CAPTURE`/`RESOURCE_AUDIO_CAPTURE`) is not implemented, so legitimate opt-in permissions cannot work.
+
+**Resolution:**
+1. Add an explicit map in `HardenedWebChromeClient` from config permission shorthand to `PermissionRequest` resource constants:
+   ```kotlin
+   private val RESOURCE_BY_PERM = mapOf(
+       "camera" to PermissionRequest.RESOURCE_VIDEO_CAPTURE,
+       "microphone" to PermissionRequest.RESOURCE_AUDIO_CAPTURE,
+   )
+   ```
+2. `isResourceAllowed` should check whether the resource is in the set of *mapped* resources derived from `AppConfig.PERMISSIONS` (not `allowedSchemes`).
+3. Keep deny-by-default for any resource not opted in.
+4. Add unit tests: (a) no `camera` permission → `RESOURCE_VIDEO_CAPTURE` denied; (b) `camera` in permissions → granted for a trusted foreground origin; (c) untrusted origin → denied regardless.
+
+### F-07 · HIGH · GMS-only `credentials-play-services-auth` + Firebase dependency present
+
+**Checklist:** §30 ("`androidx.credentials:credentials` base — no Play dependency… `credentials-play-services-auth`… do NOT pull in this artifact for GMS-free apps"); AGENTS.md ("No third-party SDKs", "Web Push over native push"); ADR-0001 ("No analytics, ad SDKs, or tracking SDKs").
+
+**Evidence:**
+- `implementation(libs.androidx.credentials.play.services)` in `code/app/build.gradle.kts:78`, the bootstrap template `settings.gradle.kts:179`, and the inline generator `AppGenerator.kt:189`.
+- `firebase-messaging = "24.1.1"` and the `firebase-messaging` library entry in `gradle/libs.versions.toml:21,48` (commented out in `code/app/build.gradle.kts:89` but retained in the catalog and referenced by ADR-0001's native-push text).
+
+**Impact:** The base `androidx.credentials:credentials` artifact is GMS-free and is the correct one for passkeys on Android 14+ (framework `CredentialManager`). `credentials-play-services-auth` is the GMS-dependent "Sign in with Google" path and pulls the Google Play Services Identity suite into every generated APK, contradicting the GMS-free/GrapheneOS posture. Firebase Messaging similarly pulls in GMS.
+
+**Resolution:**
+1. Remove `implementation(libs.androidx.credentials.play.services)` from `code/app/build.gradle.kts`, `settings.gradle.kts`, and `AppGenerator.kt` (inline + template-build path).
+2. Remove the `androidx-credentials-play-services` library entry and the `firebase-messaging` version + library entry from `gradle/libs.versions.toml`.
+3. Keep only `androidx.credentials:credentials` (base, GMS-free). Document the choice in an ADR.
+4. If native push is ever reintroduced, use a non-GMS provider (UnifiedPush) gated behind a dedicated config and a separate module, not a default catalog entry.
+
+### F-08 · HIGH · Generated manifest emits invalid `android:pictureInPictureMode` attribute
+
+**Checklist:** §10; AGENTS.md ADR-0001 (PiP is opt-in via `nativeUi.pipEnabled`); §26 (large-screen orientation opt-outs removed at API 37).
+
+**Evidence:** `plugin/src/main/java/app/webview/generator/ManifestGenerator.kt:28-32` emits `android:pictureInPictureMode="true"` on the activity. There is no such manifest attribute; the correct attribute is `android:supportsPictureInPicture="true"` (plus, on Android 17, `android:resizeableActivity` handling per §26). AAPT will reject or silently ignore the invalid attribute, so PiP is non-functional for any app that enables `nativeUi.pipEnabled`.
+
+**Resolution:**
+1. Replace `android:pictureInPictureMode="true"` with `android:supportsPictureInPicture="true"` in `ManifestGenerator.kt`.
+2. Add `android:resizeableActivity="true"` when PiP is enabled (required for PiP support; on API 37 large-screen the legacy opt-outs are ignored anyway per §26).
+3. Add a manifest-merge lint test that asserts, for a `pipEnabled: true` config, the generated manifest contains `android:supportsPictureInPicture="true"` and `android:configChanges` includes `screenSize`.
+4. Fix the `app:app:name` typo in the ADR-0001 example block (`applicationId: app.webview.exampleweb` under the ExampleApp heading) to avoid future confusion.
+
+### F-09 · MEDIUM · `PasskeyManager`/`PushNotificationManager`/`UserDataManager` never instantiated at runtime
+
+**Checklist:** §6/§30, §10; ADR-0001 ("Passkeys… Credential Manager", "Push Notifications", "Provide an explicit user action to clear this app's website data").
+
+**Evidence:** `grep` for the three class names in `code/app/src/main` returns only the class definitions themselves; `MainActivity.onCreate`/`onWebViewReady` never constructs them. Passkeys, push probing, and the user-initiated data-clear action are therefore non-functional, despite their configs being parsed and codegen'd into `AppConfig`.
+
+**Impact:** Documented opt-in features silently do nothing. A user reading ADR-0001 expects passkey support and a "clear site data" affordance; neither is delivered. This is also why F-03 is latent.
+
+**Resolution (choose one per component):**
+- **Wire them up:** instantiate `PasskeyManager(webView).initialize()` after `applyHardening` in `onWebViewReady` (after fixing F-03); instantiate `PushNotificationManager` only when `PUSH_NOTIFICATIONS_ENABLED`; surface a "Clear site data" UI action that calls `UserDataManager.clearAllWebViewData()`.
+- **Or delete them** per ADR-0001's "remove code that isn't necessary to fulfill documented ADR features" and re-introduce when scheduled.
+- Document the decision in an ADR (e.g., ADR-0009 "Passkey/Push runtime wiring"). Either way, resolve before claiming the features in ADR-0001.
+
+### F-10 · MEDIUM · `WebViewHardening.applyHardening` ignores `safeBrowsing`, `allowThirdPartyCookies`, `enableDownloads` config
+
+**Checklist:** §13; ADR-0001.
+
+**Evidence:** `WebViewHardening.kt:10-31` reads `WEBVIEW_JAVASCRIPT_ENABLED`, `WEBVIEW_DOM_STORAGE_ENABLED`, `WEBVIEW_DATABASE_ENABLED`, `WEBVIEW_ALLOW_FILE_ACCESS`, `WEBVIEW_ALLOW_CONTENT_ACCESS`, `WEBVIEW_MEDIA_PLAYBACK_REQUIRES_USER_GESTURE`, `WEBVIEW_ZOOM_ENABLED`, `WEBVIEW_MIXED_CONTENT_MODE` — but **not** `WEBVIEW_SAFE_BROWSING`, `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES`, or `WEBVIEW_ENABLE_DOWNLOADS`, all of which are generated into `AppConfig`.
+
+**Resolution:**
+1. Apply `WEBVIEW_SAFE_BROWSING` via `WebSettingsCompat.setSafeBrowsingEnabled(...)` (ties into F-02).
+2. Apply `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` via `CookieManager.getInstance().setAcceptThirdPartyCookies(webView, configValue)` in `CookiePolicy.applyDefaults` (ties into F-11).
+3. Wire `WEBVIEW_ENABLE_DOWNLOADS` into a `DownloadListener` registration (disabled → no listener → downloads blocked; enabled → `DownloadManager`-based download with a confirm UI). ADR-0001 requires the native multi-profile file picker for uploads, not a download free-for-all.
+4. Add unit tests asserting each config flag is honored.
+
+### F-11 · MEDIUM · `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config
+
+**Checklist:** §4; ADR-0001 ("If `allowThirdPartyCookies: true` is ever configured, the generator must require an explicit justification").
+
+**Evidence:** `cookie/CookiePolicy.kt:11` calls `setAcceptThirdPartyCookies(webView, false)` unconditionally; the `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` config value is never read.
+
+**Resolution:**
+1. Read `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` in `CookiePolicy.applyDefaults` and pass it to `setAcceptThirdPartyCookies`.
+2. Add a `ConfigValidator` rule that, if `allowThirdPartyCookies: true` for any config, the config **must** also carry an `allowThirdPartyCookiesJustification` string (new optional field); reject otherwise. Document the review-process requirement in ADR-0001.
+3. Keep first-party cookies `setAcceptCookie(true)` (per ADR-0001).
+
+### F-12 · MEDIUM · `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called
+
+**Checklist:** §2; ADR-0001 (process model: call `setDataDirectorySuffix` in non-WebView processes, `WebView.disableWebView()` in non-WebView processes, WebView debugging debug-only).
+
+**Evidence:** `WebViewHardening.kt:33-49` defines `applyDebugSettings`, `disableWebViewForNonWebViewProcess`, `applyDataDirectorySuffix`; none are invoked. `MainActivity` never calls `applyDebugSettings`, so `WebView.setWebContentsDebuggingEnabled` is left at its default (false in release, but not explicitly gated to debug).
+
+**Resolution:**
+1. In `MainActivity.onCreate`, call `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` after instantiating the WebView (or set it once in `Application.onCreate`). This enforces "debugging enabled only for debug builds."
+2. Keep `disableWebViewForNonWebViewProcess`/`applyDataDirectorySuffix` as documented safety helpers for a future multi-process component; if no such component is planned, delete them per ADR-0001's minimalism rule and note in ADR-0002.
+3. Add a manifest test asserting `WebView.setWebContentsDebuggingEnabled(false)` is the release posture (or rely on the existing `ManifestSecurityTest` and add a `WebViewDebuggingTest`).
+
+### F-13 · MEDIUM · Full URLs and origins logged via `Log.d` (may contain tokens/PII)
+
+**Checklist:** §14 ("Do not store OTPs/tokens in clipboard", identifier/PII hygiene); ADR-0001 (Threat Model in-scope: "Leakage through… logs").
+
+**Evidence:** `Log.d(TAG, "Page started: $url")`, `Log.d(TAG, "shouldOverrideUrlLoading: $url")`, `Log.d(TAG, "Checking host: $host...")`, `Log.d(TAG, "Loading allowed origins... $fromConfig")`, `Log.e("ConfigLoader", "...value=$v")` throughout `HardenedWebViewClient.kt`, `OriginAllowlist.kt`, `ConfigLoader.kt`. URLs can carry query-string tokens, fragment auth, PII; config dumps leak origins/permissions.
+
+**Resolution:**
+1. Gate all `Log.d` behind `BuildConfig.DEBUG` (or a `if (BuildConfig.DEBUG) Log.d(...)` helper).
+2. Never log full URLs in release — log at most the scheme + host, or a truncated/redacted form. Log nothing for `Log.e` in release beyond a stable error code.
+3. Strip `ConfigLoader`'s `value=$v` debug dump (it prints entire config lists).
+4. Add a lint/test guard: a release build's `logcat` for a navigation contains no full-URL lines.
+
+### F-14 · MEDIUM · No `android:dataExtractionRules` (Android 12+)
+
+**Checklist:** §4, §17, §31.
+
+**Evidence:** The template manifest (`code/app/src/main/AndroidManifest.xml`) and the generated manifest (`ManifestGenerator.kt:39-46`) set `android:allowBackup="false"` but declare **no** `android:dataExtractionRules` and no `android:fullBackupContent`. `allowBackup="false"` is the primary defence, but `dataExtractionRules` is the Android 12+ granular override for backup/migration/device-transfer and is expected by the checklist.
+
+**Resolution:**
+1. Add `res/xml/data_extraction_rules.xml` declaring `<extraction rules>` excluding all data (`<include .../>` empty + `<exclude domain="root"/>` etc.), and reference it from the template + generated manifests with `android:dataExtractionRules="@xml/data_extraction_rules"`.
+2. Keep `allowBackup="false"` as the primary gate.
+3. (See F-23 for the invalid `fullBackupContent="false"`.)
+
+### F-15 · MEDIUM · `androidx.credentials` at beta version
+
+**Checklist:** §30 (stable **1.6.0** as of mid-2026); AGENTS ("always use the latest versions", "never use outdated… libraries").
+
+**Evidence:** `gradle/libs.versions.toml:12` pins `androidx-credentials = "1.6.0-beta02"`. Per §30 the stable release is `1.6.0`; `1.7.0-alpha02` is the latest preview.
+
+**Resolution:** Bump `androidx-credentials` to `1.6.0` (stable). Re-run `./gradlew dependencies` and tests; drop the `credentials-play-services-auth` artifact entirely per F-07. Pin digest/verifier per AGENTS where applicable.
+
+### F-16 · MEDIUM · Stale Compose BOM / activity-compose hardcoded in generated builds
+
+**Checklist:** AGENTS ("always use the latest versions", "always pin versions").
+
+**Evidence:** `AppGenerator.kt:193` hardcodes `androidx.compose:compose-bom:2024.09.00` and `AppGenerator.kt:199` hardcodes `androidx.activity:activity-compose:1.8.2`; the `bootstrapGeneratedBuildFile` in `settings.gradle.kts:183,189` does the same. These are ~2 years stale and bypass the version catalog.
+
+**Resolution:** Move generated-build dependencies to the version catalog (`libs.versions.toml`) — add `compose-bom` and `activity-compose` entries — and reference them via `libs.*` in the generated `build.gradle.kts` templates. Bump Compose BOM to the latest stable (e.g., `2026.xx.xx`) and `activity-compose` to the latest stable. This also fixes AGENTS version-pinning hygiene.
+
+### F-17 · MEDIUM · `PushNotificationManager` permission callback flow broken
+
+**Checklist:** §3, §10, §25.
+
+**Evidence:** `PushNotificationManager.requestNotificationPermission` (`PushNotificationManager.kt:113-117`) stores `permissionCallbacks[origin] = null` and returns `false`. `onRequestPermissionsResult` (`:119-122`) does `permissionCallbacks.remove(origin)?.invoke(granted)` — but the stored value is `null`, so `?.invoke` is a no-op; the callback is never invoked. The `registerNotificationPermissionRequest`'s callback never receives `true`.
+
+**Resolution:**
+1. Store the actual callback in `permissionCallbacks[origin] = callback` (the map should be `MutableMap<String, (Boolean) -> Unit>`).
+2. Trigger a real `ActivityCompat.requestPermissions` from the activity (pass an `ActivityResultLauncher` or a permission-request callback into `PushNotificationManager`), routing the result to `onRequestPermissionsResult`.
+3. Make `permissionCallbacks` a `ConcurrentHashMap` (see F-25).
+4. Add E2E tests for the grant/deny paths. (Ties into F-09 — only matters once push is wired up.)
+
+### F-18 · MEDIUM · `assetlinks.json` ships with all-zeros placeholder fingerprint
+
+**Checklist:** §12; ADR-0001 ("The generated `assetlinks.json` must use the release signing certificate fingerprint that the website will verify").
+
+**Evidence:** `WebViewifyPlugin.kt:229` hardcodes `placeholderFingerprint = "00:00:..."` and passes it to `DigitalAssetLinksGenerator`. ADR-0002 flagged this; it remains. The published `assetlinks.json` is therefore useless until manually edited.
+
+**Resolution:**
+1. After `assembleRelease`, read the signing certificate SHA-256 fingerprint from the configured keystore (via `apksigner` or `keytool -printcert -jarfile <apk>` on the produced APK) and regenerate `assetlinks.json` with the real fingerprint in a `finalizeAssetLinks` task that depends on `assembleRelease`.
+2. For debug builds, generate a debug-fingerprint `assetlinks.json` to a separate path per ADR-0001.
+3. Add a release-pipeline test asserting `assetlinks.json` does **not** contain the all-zeros fingerprint.
+
+### F-19 · MEDIUM · `ConfigValidator` missing wildcard/push/permissions/passkey-cert validation
+
+**Checklist:** ADR-0001 Validation rules.
+
+**Evidence:** `ConfigValidator.kt` validates `applicationId`, `startUrl`, `allowedOrigins`, `startUrl-in-origins`, `relyingPartyId-in-origins`, `passkeys-enabled-implies-rpId`, `mixedContentMode`. It does **not** validate:
+- Wildcard origin hosts (ADR-0001: "Reject broad wildcard hosts by default, but allow if the wildcard is for all subdomains of an already allowed origin, up to 1 level").
+- `permissions` list contents (any string passes through to `<uses-permission>`; typos like `camra` silently become a no-op manifest entry).
+- `pushNotifications.enabled` requiring `notifications` permission +supported provider + registration endpoint.
+- Passkeys requiring signing certificate fingerprint availability (ADR-0001).
+
+**Resolution:**
+1. Add `validateWildcardOrigins`: disallow `*.` entirely or allow only `*.exact-host` where the non-wildcard host is itself in `allowedOrigins`, with ≤1 wildcard level.
+2. Add `validatePermissionsList`: restrict entries to a known shorthand + `android.permission.*` allowlist; reject unknown bare strings with an actionable error.
+3. Add `validatePushRequirements`: if `pushNotifications.enabled: true`, require `notifications` in `permissions`, `mode` in `{none, web-push, native}`, and (for native) a `registrationEndpoint` + `nativeProvider != none`.
+4. Add `validatePasskeysCertAvailable`: if `passkeys.enabled: true`, fail the release build if no signing certificate fingerprint is available (ties into F-18).
+5. Add unit tests for each rule (positive + negative).
+
+### F-20 · MEDIUM · Deprecated `onBackPressed`; no Predictive Back
+
+**Checklist:** §17 ("Predictive Back (Android 14+, default in 15/16): do not intercept back with broken gesture handling").
+
+**Evidence:** `MainActivity.onBackPressed` (`MainActivity.kt:101-116`) overrides the deprecated `Activity.onBackPressed()` and does not use `OnBackPressedDispatcher`. On API 37 Predictive Back is the default; the custom override must register a `OnBackPressedCallback` with the dispatcher instead.
+
+**Resolution:**
+1. Replace `onBackPressed` with `onBackPressedDispatcher.addCallback(this, callback)` where `callback.handleOnBackPressed()` does the PiP/video/WebView back logic. Enable/disable the callback based on `canGoBack()` so predictive-back previews are accurate.
+2. Document the predictive-back posture in the ADR tying to F-01.
+
+### F-21 · MEDIUM · No `baseline-profile.txt`; no guaranteed AOT path
+
+**Checklist:** §12, §19 ("Ship a `baseline-profile.txt` → profile-guided ART AOT compilation… do not require JIT"); AGENTS ADR-0001 (modern APIs, GrapheneOS JIT-disabled default).
+
+**Evidence:** `grep` for `baseline-profile` finds none. No `androidx.benchmark:benchmark-macro-junit4` dependency. With GrapheneOS's ART JIT fully disabled for system components and AOT everywhere, an app without a baseline profile relies on profiler-guided compilation which may not run on first launch.
+
+**Resolution:**
+1. Add `androidx.benchmark` macrobenchmark module that generates `baseline-prof.txt` for `MainActivity` cold startup and WebView first-paint.
+2. Drop the generated `baseline-prof.txt` into `code/app/src/main/` and include it in the release build.
+3. Add the `:baselineprofile` Gradle plugin per AGP docs.
+
+### F-22 · MEDIUM · No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`)
+
+**Checklist:** §18 ("Network permission toggle (per app). If installed with the network permission off, the app sees 'no network' status"), §20 (`ACCESS_LOCAL_NETWORK` mandatory at API 37).
+
+**Evidence:** The runtime does not query `ConnectivityManager` / `Network` callbacks and does not degrade gracefully if network is unavailable. With the GrapheneOS Network toggle off (or a localhost loop blocked), network-dependent code may spin or crash.
+
+**Resolution:**
+1. Register a `NetworkCallback` in `MainActivity` and reflect connectivity state in the offline screen (`NATIVE_UI_OFFLINE_SCREEN`). Suppress load attempts while offline.
+2. When bumping to API 37 (F-01), only declare `ACCESS_LOCAL_NETWORK` if an app genuinely talks to LAN devices; none of the current configs do, so leave it undeclared.
+3. Don't crash on `UnknownHostException` — surface the offline screen.
+
+### F-23 · LOW · `android:fullBackupContent="false"` is invalid
+
+**Checklist:** §12, §31.
+
+**Evidence:** `ManifestGenerator.kt:41` emits `android:fullBackupContent="false"`. `android:fullBackupContent` only accepts a reference to an XML resource (`@xml/...`), not a boolean; the boolean gate is `android:allowBackup="false"` (already set). AAPT may warn or ignore.
+
+**Resolution:** Remove `android:fullBackupContent="false"` from the generated manifest (it's ineffective and incorrect syntax). If a full-backup ruleset is ever needed, add `@xml/backup_rules`. Keep `allowBackup="false"` as the gate. Optionally add `android:fullBackupOnly="true"` per §31 if a single predictable backup path is desired — but since `allowBackup=false`, this is unnecessary.
+
+### F-24 · LOW · `ConfigLoader` reflection with `isAccessible=true`
+
+**Checklist:** §11/§28 (non-SDK API hygiene); code robustness.
+
+**Evidence:** `config/ConfigLoader.kt:60-69` uses `Class.forName("app.webview.config.AppConfig")` + `getDeclaredField` + `field.isAccessible = true` for every config read. This is the project's own generated `object`, so it's not a non-SDK-API violation, but it is fragile (renames silently fail at runtime) and defeats compile-time checking.
+
+**Resolution:** Either (a) generate typed accessor functions on `AppConfig` (e.g., `AppConfig.WEBVIEW_SAFE_BROWSING` is already a `const val` — reference directly and delete the reflection layer), or (b) generate a typed `AppConfig.get()` facade. Prefer (a): delete `ConfigLoader` and import `app.webview.config.AppConfig` directly. This removes ~70 lines of reflection and all of its `Log.e` stack traces.
+
+### F-25 · LOW · `permissionCallbacks` mutable map not thread-safe
+
+**Checklist:** §27.
+
+**Evidence:** `PushNotificationManager.kt:140` `private val permissionCallbacks = mutableMapOf<String, ((Boolean) -> Unit)?>()` accessed from `registerNotificationPermissionRequest` and `onRequestPermissionsResult` without synchronization.
+
+**Resolution:** Use `java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()` (and drop the nullable type per F-17). Only relevant once push is wired (F-09/F-17).
+
+### F-26 · LOW · `handleExternalScheme` uses implicit intent
+
+**Checklist:** §9, §17 (implicit `startActivity` on 14+ throws if unresolved).
+
+**Evidence:** `OriginAllowlist.kt:102-103` builds `Intent(ACTION_VIEW, uri)` + `FLAG_ACTIVITY_NEW_TASK` with no `setPackage`/`setComponent`. For `mailto:`/`tel:`/`sms:` this is the *correct* pattern (you want the user's chosen handler), and the `try/catch` handles the no-handler case.
+
+**Resolution:** Acceptable as-is. Add a `ResolveInfo`/`resolveActivity` precheck so the snackbar can say "No app installed to handle `mailto:`" instead of a generic failure. Optionally pass `Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` if the external launch is transient. Document the decision in ADR-0001 Navigation Policy.
+
+### F-27 · LOW · androidTest manifest uses `QUERY_ALL_PACKAGES`/`DUMP`
+
+**Checklist:** §15 ("rather than `QUERY_ALL_PACKAGES`"); §18 (ptrace/DUMP for prod functionality).
+
+**Evidence:** `code/app/src/androidTest/AndroidManifest.xml:6-7` declares `QUERY_ALL_PACKAGES` and `DUMP`, plus `RECEIVE_BOOT_COMPLETED`, `CAMERA`, `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `POST_NOTIFICATIONS` for instrumentation tests.
+
+**Resolution:** Acceptable for the instrumentation test APK (not shipped). Add a comment in the test manifest stating these are test-only and a `verify-connection-containment.sh` assertion that the **production** (merged main) manifest contains neither `QUERY_ALL_PACKAGES` nor `DUMP`. Optionally narrow `QUERY_ALL_PACKAGES` to `<queries>` for specific packages if the tests only inspect a known set.
+
+### F-28 · LOW · Wildcard host validation absent; wildcard origins rejected by regex
+
+**Checklist:** ADR-0001.
+
+**Evidence:** `ConfigValidator.HTTPS_ORIGIN_REGEX` requires the host to start with `[a-zA-Z0-9]`, so `https://*.example.com` is rejected at validation time; yet `OriginAllowlist.matchesHostname` has wildcard-handling code (`startsWith("*.")`) that can never be reached via a validated config. The feature is half-implemented and inconsistent.
+
+**Resolution:** Either implement wildcard support per ADR-0001 (allow `*.host` where `host` is in `allowedOrigins`, ≤1 level) — adjust the regex + add `validateWildcardOrigins` (F-19) — or delete the `startsWith("*.")` branch in `OriginAllowlist.matchesHostname` to remove dead code. Pick one and document.
+
+### F-29 · LOW · No `StrictMode` in CI/emulator runs
+
+**Checklist:** §24, §34 (`detectActivityStarts`, `detectNonSdkApiUsage`, `detectCustomSlowCalls`).
+
+**Evidence:** No `StrictMode` configuration in debug builds or CI.
+
+**Resolution:** Enable `StrictMode` in `Application.onCreate` for `debuggable` builds with penalty-log + dropbox. Add `detectNonSdkApiUsage` once F-24's reflection is retained (it won't be after F-24). Gate behind `BuildConfig.DEBUG`.
+
+### F-30 · LOW · `handleIntent(intent)` ignores its `Intent` argument
+
+**Checklist:** §27/§9 (intent handling); ADR-0006 (Path 4 — `handleIntent` must only load `start_url`).
+
+**Evidence:** `MainActivity.handleIntent(intent)` (`MainActivity.kt:151-156`) takes `intent` but loads `R.string.start_url`; the `intent` parameter is unused. This is the intended ADR-0006 posture (ignore `intent.data`), but the method name is misleading.
+
+**Resolution:** Rename to `loadStartUrl()` and drop the unused parameter, or keep the signature but add `@Suppress("UNUSED_PARAMETER")` + a comment referencing ADR-0006. Add the Phase-2 `loadUrlIfAllowlisted` helper from ADR-0006 §2.4 for any future non-navigation URL source.
+
+### F-31 · LOW · `onSaveInstanceState` saves state but `onRestoreInstanceState` is a no-op
+
+**Checklist:** §4.
+
+**Evidence:** `MainActivity.onSaveInstanceState` calls `webViewClient?.saveState(outState)`; `onRestoreInstanceState` does not call `webViewClient?.restoreState(savedInstanceState)`, so WebView state is saved but never restored.
+
+**Resolution:** Either call `webView.restoreState(savedInstanceState)` in `onRestoreInstanceState`/`onCreate` (if `savedInstanceState != null`), or remove the `saveState` call (let the WebView rebuild from `start_url`). Pick one; the current half-implementation wastes work.
+
+### F-32 · LOW · `firebase-messaging` (GMS) entry retained in version catalog
+
+**Checklist:** §30; AGENTS ("No third-party SDKs").
+
+**Evidence:** `gradle/libs.versions.toml:21,48` define `firebase-messaging` even though it's commented out in `code/app/build.gradle.kts:89`.
+
+**Resolution:** Remove the `firebase-messaging` version and library entries. If a future ADR reintroduces native push, use a non-GMS provider (UnifiedPush) and add its version then. (Ties into F-07.)
+
+---
+
+## Compliant Baseline (confirmed PASS)
+
+These checklist items were verified as correctly implemented and need no action:
+
+- **§1 sandbox/AVB/FBE:** No reliance on escaping the UID sandbox; no mutable cross-reboot trust assumptions; single-process app. (F-01 is the only gap in this section.)
+- **§2 process isolation:** MainActivity is the only exported component (`exported="true"` launcher); no `isolatedProcess` services needed (no untrusted-content parsers outside the WebView renderer); no `taskDescription` reliance. (F-05 renderer-recovery is the gap.)
+- **§2/§3/§9 exported components:** `<application>` has no services/receivers/providers; template + generated manifests export only the launcher activity with `MAIN`/`LAUNCHER`. `verifyConnectionContainment` task + `scripts/ci/verify-connection-containment.sh` already enforce no `ACTION_VIEW`/`BROWSABLE`/`autoVerify`.
+- **§3 permissions manifest:** Template declares only `INTERNET`. No `READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE`. Dangerous perms are opt-in via config `permissions`. (F-06/F-19 are the gaps in *enforcement*.)
+- **§4 storage:** App-internal storage only; `MODE_PRIVATE` (`context.getSharedPreferences("webview_config", MODE_PRIVATE)`); no `MANAGE_EXTERNAL_STORAGE`; no `FileProvider` (none needed); no auth tokens in `MediaStore`. `.gitignore` excludes `*.jks`/`*.keystore`/`*.p12`/`signing.properties`/`google-services.json`/`.env`/`.env.*`. (F-14 dataExtractionRules is the gap.)
+- **§7 attestation / §6 biometrics:** N/A — no biometric-gated secrets, no Play Integrity reliance, no server-side attestation flow (ADR-0001 threat model excludes compromised device). Passkey auth is brokered by the framework `CredentialManager` (when wired, per F-09).
+- **§8 network security:** `android:usesCleartextTraffic="false"` + `network_security_config.xml` with `cleartextTrafficPermitted="false"` and only `system` trust anchors. No custom `TrustManager`/`HostnameVerifier`. `onReceivedSslError` calls `handler.cancel()` (never `proceed()`). `onReceivedHttpAuthRequest` cancels. (Pinning intentionally off per ADR-0001 — acceptable.)
+- **§9/§13 intent/scheme hardening:** `shouldOverrideUrlLoading` (both overloads) blocks `http`, `file`, `content`, `data`, `javascript`, `intent://`, and untrusted `https`; routes `mailto`/`tel`/`sms` through `handleExternalScheme` with scheme-allowlist check; `about:blank` allowed. `javaScriptCanOpenWindowsAutomatically=false`, `setSupportMultipleWindows(false)`, `onCreateWindow` denies. No `addJavascriptInterface`/`WebMessagePort`/`postWebMessage`/`addWebMessageListener` (`grep` clean).
+- **§13 WebView settings:** `allowFileAccess`/`allowContentAccess` default false; `allowFileAccessFromFileURLs=false`; `allowUniversalAccessFromFileURLs=false`; `mixedContentMode=NEVER_ALLOW` default; `mediaPlaybackRequiresUserGesture=true` default; third-party cookies off (hardcoded — F-11 is about honoring config).
+- **§14 identifiers:** No hardware-ID usage; no `ANDROID_ID` usage; install-scoped config per `applicationId`. No clipboard OTP storage. No EXIF handling.
+- **§15 package visibility:** App does not query other packages (no `<queries>` needed) except the test manifest (F-27).
+- **§19 build/lint gate:** `lint { abortOnError = true; checkReleaseBuilds = true }` in template + generated. `isMinifyEnabled = true`, `isDebuggable = false` in release. No `android:sharedUserId`. No dex class loaders (no `DexClassLoader`).
+- **§27 no sharedUserId:** Verified absent in template + generated manifests; `StorageIsolation.verifyIsolation` runtime-checks it.
+- **ADR-0006 connection containment:** `verifyWebViewAppConfigs` + `verifyConnectionContainment` Gradle tasks and `scripts/ci/verify-connection-containment.sh` are implemented and forbid `CustomTabs*`, `WebAuthnLoginHandler`, `openInBrowser`, `androidx.browser`, `ACTION_VIEW`/`BROWSABLE`/`autoVerify` on MainActivity.
+- **Testing:** Unit tests for URL policy, scheme rejection, SSL/auth cancellation, frame targeting, current-URL tracking; instrumentation tests for manifest security, navigation security, data isolation, renderer crash recovery, permission requests, WebView hardening.
+
+## Sections Not Applicable (N/A)
+
+- **§11 native mitigations / §21 Safer Native DCL / §32 native memory / §26 native memory limits:** The app has **no native code** (`grep` finds no `CMakeLists.txt`, no `.so`, no `extern "C"`, no `System.load`). Stack canaries, RELRO, CFI, PAC, BTI, SCS, MTE, HWASan, GWP-ASan, 16 KB page alignment, Safer Native DCL all N/A. (Consider adding `android:allowNativeHeapPointerTagging="true"` explicitly once F-01 bumps APIs, as documentation.)
+- **§22 Contact Picker / CP2 PII:** No contacts access; no `READ_CONTACTS`.
+- **§23 OTP/SMS:** No `RECEIVE_SMS`/`READ_SMS`; no OTP handling.
+- **§25 background audio FGS:** No background audio features.
+- **§33 Room/SQLCipher:** No app database (WebView manages its own storage).
+- **§29 FLAG_SECURE on sensitive surfaces:** The app has no native auth/password/recovery UI — the WebView renders site content, and FLAG_SECURE on the activity would block *all* screenshots including non-sensitive content; per §29 the flag is for "auth flows, password-manager views…" which live in the WebView's own UI, not native. Consider an opt-in `FLAG_SECURE` config for sensitive-site apps (e.g., banking) as follow-up.
+
+---
+
+## Recommended Remediation Order
+
+1. **F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.
+2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk.
+3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
+4. **F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.
+5. **F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.
+6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules.
+7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint.
+8. **F-23–F-32** — low-severity cleanup.
+
+Each remediation should be its own atomic Conventional Commit (`fix(security): …`, `build: …`, `chore: …`), with security-labelled commits using the `[SECURITY]` prefix per `AGENTS.md`. Any security fix must also update or add an ADR in `docs/adr/`.
+
+---
+
+## Appendix A — Checklist Section Status Matrix
+
+| § | Topic | Status | Findings |
+|---|-------|--------|----------|
+| 1 | Foundations | PARTIAL | F-01 |
+| 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 |
+| 3 | Permissions model | PARTIAL | F-06, F-19 |
+| 4 | Data protection & storage | PARTIAL | F-14, F-23, F-31 |
+| 5 | Crypto / Keystore | N/A | no app-managed secrets |
+| 6 | Biometrics | N/A | no biometric-gated secrets |
+| 7 | Attestation | N/A | out of threat model |
+| 8 | Network security | PASS | (pinning intentionally off) |
+| 9 | IPC hardening | PASS (mostly) | F-26 |
+| 10 | Foreground services | PARTIAL | F-08, F-17 |
+| 11 | Native mitigations | N/A | no native code |
+| 12 | Packaging/signing/AOT | PARTIAL | F-18, F-21, F-23 |
+| 13 | WebView security | PARTIAL | F-02, F-04, F-06, F-10 |
+| 14 | Privacy & identifiers | PARTIAL | F-13 |
+| 15 | Package visibility | PASS (prod) | F-27 (test only) |
+| 16 | Content/file sharing | N/A | no FileProvider needed |
+| 17 | Android 17 baseline | FAIL | F-01 (gates all) |
+| 18 | GrapheneOS considerations | PARTIAL | F-22 |
+| 19 | Build/CI hardening summary | PARTIAL | F-01, F-21, F-29 |
+| 20 | Android 17 networking | PENDING | gated on F-01 |
+| 21 | Safer code loading | N/A | no `System.load` |
+| 22 | Contacts privacy | N/A | no contacts |
+| 23 | OTP/SMS | N/A | no SMS |
+| 24 | BAL hardening | PASS | no BAL paths |
+| 25 | Background audio | N/A | no background audio |
+| 26 | Form-factor/memory | PENDING | gated on F-01 |
+| 27 | Process boundary | PARTIAL | F-25, F-30 |
+| 28 | Intent/deep-link | PASS (ADR-0006) | F-30 naming |
+| 29 | Sensitive window (FLAG_SECURE) | N/A / follow-up | see N/A note |
+| 30 | Credential Manager | PARTIAL | F-07, F-15, F-32 |
+| 31 | Backup harden | PARTIAL | F-14, F-23 |
+| 32 | Native memory | N/A | no native code |
+| 33 | Database SQL safety | N/A | no app DB |
+| 34 | Release gate | PARTIAL | F-21, F-29 |
+
+---
+
+*End of audit. The reference checklist copy used for this audit is at `docs/security-audits/android17-grapheneos-security-checklist.md`.*
