@@ -58,7 +58,7 @@ object ConfigValidator {
             return
         }
         try {
-            val url = URL(config.site.startUrl)
+            val url = java.net.URI(config.site.startUrl).toURL()
             if (url.protocol != "https") {
                 errors.add("startUrl must use HTTPS: ${config.site.startUrl}")
             }
@@ -77,13 +77,13 @@ object ConfigValidator {
 
     private fun validateStartUrlInAllowedOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
         try {
-            val startUrl = URL(config.site.startUrl)
-            val startHost = startUrl.host
+            val startUri = java.net.URI(config.site.startUrl)
+            val startHost = startUri.host
             val allowedHosts = config.site.allowedOrigins
                 .filter { HTTPS_ORIGIN_REGEX.matches(it) }
                 .map { extractHost(it) }
 
-            if (startHost !in allowedHosts) {
+            if (startHost != null && startHost !in allowedHosts) {
                 errors.add("startUrl host must be in allowedOrigins: startUrl host is '$startHost'")
             }
         } catch (e: Exception) {

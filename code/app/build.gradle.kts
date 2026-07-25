@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -39,12 +38,14 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility(JavaVersion.VERSION_17)
-        targetCompatibility(JavaVersion.VERSION_17)
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
     }
 
     packaging {
@@ -67,30 +68,30 @@ dependencies {
     // Core
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.activity)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.material)
-    implementation("androidx.activity:activity-compose:1.13.0")
 
     // AndroidX WebKit (WebAuthn / passkeys)
     implementation(libs.androidx.webkit)
 
     // Credential Manager (passkeys)
     implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
     implementation(libs.androidx.swiperefreshlayout)
 
-    // Jetpack Compose
+    // Jetpack Compose (BOM-managed version alignment)
+    implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui.viewbinding)
 
-    // Firebase Messaging (opt-in for native push)
-    // implementation(libs.firebase.messaging)
-
     // Unit tests
     testImplementation(libs.junit5.jupiter)
     testImplementation(libs.junit5.vintage)
+    testImplementation(libs.junit.platform.launcher)
     testImplementation(libs.mockito.core)
     testImplementation(libs.mockito.kotlin)
     testImplementation(libs.kotlin.test)
@@ -105,6 +106,10 @@ dependencies {
     androidTestImplementation(libs.espresso.idling.resource)
 }
 
-tasks.withType<Test> {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    jvmArgs(
+        "-XX:+EnableDynamicAgentLoading",
+        "-Djdk.attach.allowAttachSelf=true",
+    )
 }

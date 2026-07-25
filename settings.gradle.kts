@@ -46,7 +46,6 @@ fun bootstrapGeneratedBuildFile(dir: File, slug: String) {
     dir.toPath().resolve("build.gradle.kts").toFile().writeText("""
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -134,12 +133,14 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        }
     }
 
     packaging {
@@ -150,14 +151,6 @@ android {
                 "META-INF/DEPENDENCIES",
                 "META-INF/*.kotlin_module"
             )
-        }
-    }
-
-    sourceSets {
-        getByName("main") {
-            java {
-                srcDir("src/main/java")
-            }
         }
     }
 
@@ -173,20 +166,21 @@ dependencies {
     implementation(libs.material)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.play.services)
     implementation(libs.androidx.swiperefreshlayout)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
 
     // Jetpack Compose BOM for version alignment
-    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
+    implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui.viewbinding)
-    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation(libs.androidx.activity.compose)
 
     testImplementation(libs.junit5.jupiter)
     testImplementation(libs.junit5.vintage)
+    testImplementation(libs.junit.platform.launcher)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)
     androidTestImplementation(libs.androidx.test.ext.junit)
@@ -194,6 +188,10 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    jvmArgs(
+        "-XX:+EnableDynamicAgentLoading",
+        "-Djdk.attach.allowAttachSelf=true",
+    )
 }
 """.trimIndent() + "\n")
 }

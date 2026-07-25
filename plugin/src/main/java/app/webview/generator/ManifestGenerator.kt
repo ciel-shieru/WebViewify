@@ -31,17 +31,34 @@ class ManifestGenerator {
             ""
         }
 
+        val queries = """
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="sms" />
+        </intent>
+    </queries>"""
+
         return """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-$permissions$pipFeature
+$permissions$pipFeature$queries
 
     <application
         android:allowBackup="false"
-        android:fullBackupContent="false"
+        android:fullBackupContent="@xml/data_extraction_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:label="${config.app.name}"
+        android:label="${escapeXml(config.app.name)}"
         android:icon="@mipmap/${iconName}"
         android:theme="@style/Theme.WebViewRuntime">
 
@@ -78,5 +95,13 @@ $permissions$pipFeature
                 else -> perm
             }
         }.distinct()
+    }
+
+    private fun escapeXml(s: String): String {
+        return s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
     }
 }
