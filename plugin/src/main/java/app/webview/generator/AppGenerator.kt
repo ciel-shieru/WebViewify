@@ -76,10 +76,7 @@ class AppGenerator(
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-repositories {
-    google()
-    mavenCentral()
-}
+// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
 tasks.configureEach {
     if (name !in listOf("generateWebViewApps", "pluginJar")) {
@@ -196,7 +193,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui.viewbinding)
-    implementation("androidx.activity:activity-compose:1.8.2")
+    implementation("androidx.activity:activity-compose:1.13.0")
 
     testImplementation(libs.junit5.jupiter)
     testImplementation(libs.junit5.vintage)
