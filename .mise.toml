@@ -7,3 +7,32 @@ ANDROID_USER_HOME = "/path/to/user/.android-sdk"
 
 [tools]
 java = "17"
+
+# ---------------------------------------------------------------------------
+# Android SDK toolchain pin (per ADR-0008).
+#
+# The Android SDK platform / build-tools packages are NOT installable via
+# mise. They are installed with `sdkmanager` from the Android command-line
+# tools. The required packages for the WebViewify build host are:
+#
+#   - platforms;android-37.0    (Android 17, compileSdk = 37)
+#   - build-tools;37.0.0        (matches platforms;android-37.0)
+#
+# To install (on a fresh build host):
+#
+#   export ANDROID_HOME=/path/to/android-sdk
+#   yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+#   "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+#       "platforms;android-37.0" "build-tools;37.0.0"
+#
+# The CI workflow (.github/workflows/build.yaml) installs the same packages
+# via android-actions/setup-android with `sdk-version: 37` and
+# `build-tools-version: 37.0.0`.
+#
+# SHA-256 of the package manifests delivered with these installs (used for
+# toolchain-pin verification, see ADR-0008 "Pin Android SDK Platform 37 and
+# build-tools 37 in the project toolchain"):
+#
+#   platforms;android-37.0    package.xml  5c3863d674d541fdaefcfa9e48f5257543662d6aca5eacf97440da44f7f06609
+#   build-tools;37.0.0        package.xml  087e02f575103b3fd7f2df6f0b73138dd9b22bb70bd127548188f435d05784c1
+# ---------------------------------------------------------------------------
