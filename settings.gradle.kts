@@ -97,7 +97,7 @@ afterEvaluate {
 
 android {
     namespace = "app.webview.runtime"
-    compileSdk = 35
+    compileSdk = 37
     buildFeatures {
         compose = true
     }
@@ -105,7 +105,7 @@ android {
     defaultConfig {
         applicationId = "$appId"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
