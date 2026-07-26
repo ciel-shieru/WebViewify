@@ -59,11 +59,39 @@ class AppGenerator(
 
 // Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
-tasks.withType<AbstractArchiveTask>().configureEach {
-    dependsOn(":generateWebViewApps")
+tasks.register("cleanBeforeAssemble") {
+    description = "Cleans build outputs before assemble"
+    group = "build"
+    doLast {
+        val buildDir = file("build")
+        if (buildDir.exists()) {
+            buildDir.deleteRecursively()
+            logger.lifecycle("Cleaned build output")
+        }
+    }
 }
 
+afterEvaluate {
+    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
 
+    val cleanApkName = tasks.register("cleanApkName_${slugName}") {
+        doLast {
+            val apkDir = file("build/outputs/apk/release")
+            if (apkDir.exists()) {
+                apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
+                    val slugDir = file("build/outputs/apk/$slugName")
+                    slugDir.mkdirs()
+                    val newName = "${appId}-" + apk.name.substringAfterLast("-")
+                        .removeSuffix(".apk") + ".apk"
+                    val targetPath = slugDir.path + "/" + newName
+                    apk.copyTo(file(targetPath), overwrite = true)
+                }
+            }
+        }
+    }
+
+    tasks.findByName("assembleRelease")?.finalizedBy(cleanApkName)
+}
 
 android {
     namespace = "app.webview.runtime"

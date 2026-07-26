@@ -97,8 +97,10 @@ plugins {
 
 // Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
-tasks.withType<AbstractArchiveTask>().configureEach {
-    dependsOn(":generateWebViewApps")
+tasks.configureEach {
+    if (name !in listOf("cleanBeforeAssemble", "cleanApkName_${slug}")) {
+        dependsOn(":generateWebViewApps")
+    }
 }
 
 tasks.register("cleanBeforeAssemble") {
