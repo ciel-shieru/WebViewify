@@ -445,15 +445,15 @@ object AppConfig {
             if (!sourceDir.isDirectory) return
             val targetDir = File(targetJavaDir, sourceDir.name)
             targetDir.mkdirs()
-            copyDirectoryRecursive(sourceDir, targetDir)
+            copyDirectoryRecursive(sourceDir, targetDir, extensionFilter = { it.extension == "kt" })
         }
     }
 
-    private fun copyDirectoryRecursive(src: File, dst: File) {
+    private fun copyDirectoryRecursive(src: File, dst: File, extensionFilter: ((File) -> Boolean)? = null) {
         src.listFiles()?.forEach { f ->
             if (f.isDirectory) {
-                copyDirectoryRecursive(f, File(dst, f.name))
-            } else {
+                copyDirectoryRecursive(f, File(dst, f.name), extensionFilter)
+            } else if (extensionFilter == null || extensionFilter(f)) {
                 f.copyTo(File(dst, f.name), overwrite = true)
             }
         }
