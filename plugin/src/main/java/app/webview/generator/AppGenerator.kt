@@ -65,22 +65,6 @@ tasks.configureEach {
     }
 }
 
-tasks.register("cleanBeforeAssemble") {
-    description = "Cleans build outputs before assemble"
-    group = "build"
-    doLast {
-        val buildDir = file("build")
-        if (buildDir.exists()) {
-            buildDir.deleteRecursively()
-            logger.lifecycle("Cleaned build output")
-        }
-    }
-}
-
-afterEvaluate {
-    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-}
-
 
 
 android {
