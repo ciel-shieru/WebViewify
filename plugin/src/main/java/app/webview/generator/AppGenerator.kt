@@ -30,7 +30,7 @@ class AppGenerator(
         logger.lifecycle("  -> AndroidManifest.xml generated")
         generateAppConfigKt(generatedDir, config)
         logger.lifecycle("  -> AppConfig.kt generated")
-        copySharedResources(generatedDir)
+        copySharedResources(generatedDir, config)
         logger.lifecycle("  -> shared resources copied")
         copyBrandingResources(generatedDir, config)
         logger.lifecycle("  -> branding resources copied")
@@ -59,10 +59,8 @@ class AppGenerator(
 
 // Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
-tasks.configureEach {
-    if (name !in listOf("generateWebViewApps", "pluginJar")) {
-        dependsOn(":generateWebViewApps")
-    }
+tasks.withType<AbstractArchiveTask>().configureEach {
+    dependsOn(":generateWebViewApps")
 }
 
 
@@ -276,13 +274,23 @@ object AppConfig {
         File(javaDir, "AppConfig.kt").writeText(content)
     }
 
-    private fun copySharedResources(dir: File) {
+    private fun copySharedResources(dir: File, config: WebViewAppConfig) {
         val sourceRes = File(sourcePath, "res")
         val targetRes = File(dir, "src/main/res")
-        if (!sourceRes.isDirectory) return
+        if (!sourceRes.isDirectory) {
+            logger.error("Shared resource directory missing: $sourceRes — module will lack required resources (Mo-01)")
+            return
+        }
+
+        val hasCustomIcon = config.branding.icon != null
 
         sourceRes.listFiles()?.forEach { sourceDir ->
             if (!sourceDir.isDirectory) return@forEach
+
+            if (hasCustomIcon && (sourceDir.name.startsWith("mipmap-") || sourceDir.name == "mipmap-anydpi")) {
+                logger.lifecycle("  -> skipping ${sourceDir.name} (custom branding icon in use)")
+                return@forEach
+            }
 
             val targetDir = File(targetRes, sourceDir.name)
             targetDir.mkdirs()
@@ -306,7 +314,10 @@ object AppConfig {
         if (iconPath.isNullOrEmpty()) return
 
         val iconFile = File(iconPath)
-        if (!iconFile.isFile) return
+        if (!iconFile.isFile) {
+            logger.warn("Configured branding icon not found: $iconPath — fallback branding will be used (Mo-02)")
+            return
+        }
 
         val resDir = File(dir, "src/main/res")
         val mipmapBase = File(resDir, "mipmap")
@@ -325,7 +336,10 @@ object AppConfig {
         )
 
         val originalImage = ImageIO.read(iconFile)
-        if (originalImage == null) return
+        if (originalImage == null) {
+            logger.warn("Branding icon not parseable: $iconPath — fallback branding will be used (Mo-02)")
+            return
+        }
 
         densityMap.forEach { (density, scale) ->
             val targetMipmap = File(mipmapBase, density)
@@ -387,11 +401,15 @@ object AppConfig {
         val targetJavaDir = File(dir, "src/main/java")
         if (!sourceJavaDir.isDirectory) return
 
-        sourceJavaDir.listFiles()?.forEach { sourceDir ->
-            if (!sourceDir.isDirectory) return
-            val targetDir = File(targetJavaDir, sourceDir.name)
-            targetDir.mkdirs()
-            copyDirectoryRecursive(sourceDir, targetDir, extensionFilter = { it.extension == "kt" })
+        sourceJavaDir.listFiles()?.forEach { sourceEntry ->
+            if (sourceEntry.isDirectory) {
+                val targetDir = File(targetJavaDir, sourceEntry.name)
+                targetDir.mkdirs()
+                copyDirectoryRecursive(sourceEntry, targetDir, extensionFilter = { it.extension == "kt" })
+            } else if (sourceEntry.name.endsWith(".kt")) {
+                sourceEntry.copyTo(File(targetJavaDir, sourceEntry.name), overwrite = true)
+                logger.lifecycle("  -> copied top-level ${sourceEntry.name}")
+            }
         }
     }
 

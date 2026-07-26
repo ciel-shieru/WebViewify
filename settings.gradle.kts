@@ -97,10 +97,8 @@ plugins {
 
 // Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
-tasks.configureEach {
-    if (name !in listOf("generateWebViewApps", "pluginJar")) {
-        dependsOn(":generateWebViewApps")
-    }
+tasks.withType<AbstractArchiveTask>().configureEach {
+    dependsOn(":generateWebViewApps")
 }
 
 tasks.register("cleanBeforeAssemble") {

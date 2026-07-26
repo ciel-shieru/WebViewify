@@ -76,10 +76,17 @@ class WebViewifyPlugin : Plugin<Project> {
 
                 val sourceDirs = mutableListOf(codeAppSrc)
                 if (generatedBase.isDirectory) {
-                    generatedBase.listFiles()?.filter { it.isDirectory }?.forEach { genDir ->
-                        val javaSrc = File(genDir, "src/main/java")
-                        if (javaSrc.isDirectory) sourceDirs.add(javaSrc)
+                    val genEntries = generatedBase.listFiles()?.filter { it.isDirectory }
+                    if (genEntries.isNullOrEmpty()) {
+                        project.logger.warn("generated/ directory exists but contains no modules — only checking code/app/ source (M-07)")
+                    } else {
+                        genEntries.forEach { genDir ->
+                            val javaSrc = File(genDir, "src/main/java")
+                            if (javaSrc.isDirectory) sourceDirs.add(javaSrc)
+                        }
                     }
+                } else {
+                    project.logger.warn("generated/ directory not found — only checking code/app/ source (M-07)")
                 }
 
                 for (dir in sourceDirs) {
@@ -172,7 +179,7 @@ class WebViewifyPlugin : Plugin<Project> {
                 for ((slug, config) in labeled) {
                     try {
                         val genDir = generator.generate(config, slug)
-                        generateAssetLinks(config, slug, assetlinksRoot)
+                        generateAssetLinks(config, slug, assetlinksRoot, project)
                         project.logger.lifecycle("Generated module: $slug -> $genDir")
                     } catch (e: Exception) {
                         throw RuntimeException("Failed to generate $slug: ${e.message}")
@@ -214,7 +221,7 @@ class WebViewifyPlugin : Plugin<Project> {
         }
     }
 
-    private fun generateAssetLinks(config: WebViewAppConfig, slug: String, assetlinksRoot: File) {
+    private fun generateAssetLinks(config: WebViewAppConfig, slug: String, assetlinksRoot: File, project: Project) {
         val appId = config.app.applicationId
         val assetlinksDir = File(assetlinksRoot, appId)
         assetlinksDir.mkdirs()
@@ -230,6 +237,7 @@ class WebViewifyPlugin : Plugin<Project> {
         val outputFile = File(assetlinksDir, "assetlinks.json")
         outputFile.createNewFile()
         outputFile.writeText(content.trimIndent())
+        project.logger.warn("Generated placeholder AssetLinks for $appId — replace fingerprint for release builds (M-08)")
     }
 
     private fun registerAggregatedTasks(project: Project) {
