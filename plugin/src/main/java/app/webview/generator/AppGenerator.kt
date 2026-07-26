@@ -166,26 +166,6 @@ dependencies {
 tasks.withType<Test> {
     useJUnitPlatform()
 }
-
-afterEvaluate {
-    val cleanApkName = tasks.register("cleanApkName_${slug}") {
-        doLast {
-            val apkDir = file("build/outputs/apk/release")
-            if (apkDir.exists()) {
-                apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
-                    val slugDir = file("build/outputs/apk/$slugName")
-                    slugDir.mkdirs()
-                    val newName = "${appId}-" + apk.name.substringAfterLast("-")
-                        .removeSuffix(".apk") + ".apk"
-                    val targetPath = slugDir.path + "/" + newName
-                    apk.copyTo(file(targetPath), overwrite = true)
-                }
-            }
-        }
-    }
-
-    tasks.findByName("assembleRelease")?.finalizedBy(cleanApkName)
-}
 """
 
         buildFile.writeText(content)

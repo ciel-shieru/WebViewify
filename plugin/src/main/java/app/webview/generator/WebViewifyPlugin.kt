@@ -297,13 +297,11 @@ class WebViewifyPlugin : Plugin<Project> {
             }
         }
 
-        project.afterEvaluate {
-            generatedSubprojects.forEach { subproject ->
-                val assembleDebugTask = subproject.tasks.findByName("assembleDebug")
-                val cleanBeforeAssembleTask = subproject.tasks.findByName("cleanBeforeAssemble")
-                if (assembleDebugTask != null && cleanBeforeAssembleTask != null) {
-                    assembleDebugTask.dependsOn(cleanBeforeAssembleTask)
-                }
+        generatedSubprojects.forEach { subproject ->
+            val assembleDebugTask = subproject.tasks.findByName("assembleDebug")
+            val cleanBeforeAssembleTask = subproject.tasks.findByName("cleanBeforeAssemble")
+            if (assembleDebugTask != null && cleanBeforeAssembleTask != null) {
+                assembleDebugTask.dependsOn(cleanBeforeAssembleTask)
             }
         }
     }
