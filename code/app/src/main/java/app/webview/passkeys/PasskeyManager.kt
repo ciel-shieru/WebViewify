@@ -2,12 +2,13 @@ package app.webview.passkeys
 
 import android.util.Log
 import android.webkit.WebView
+import androidx.annotation.VisibleForTesting
 import androidx.webkit.WebSettingsCompat as XWebSettingsCompat
 import androidx.webkit.WebViewFeature
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.config.getFromAppConfigStringNullable
 
-class PasskeyManager(private val webView: WebView) {
+open class PasskeyManager(private val webView: WebView) {
 
     companion object {
         private const val TAG = "PasskeyManager"
@@ -17,7 +18,7 @@ class PasskeyManager(private val webView: WebView) {
         return try {
             if (!isConfigured()) {
                 Log.d(TAG, "Passkeys not enabled in config, skipping initialization")
-                Result.success(Unit)
+                return Result.success(Unit)
             }
 
             if (!isSupported()) {
@@ -58,7 +59,8 @@ class PasskeyManager(private val webView: WebView) {
         }
     }
 
-    private fun isConfigured(): Boolean {
+    @VisibleForTesting
+    open internal fun isConfigured(): Boolean {
         return getFromAppConfigBoolean("PASSKEYS_ENABLED", false) &&
                 getFromAppConfigStringNullable("PASSKEYS_RELYING_PARTY_ID") != null
     }
