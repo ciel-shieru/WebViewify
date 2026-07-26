@@ -41,27 +41,9 @@ class AppGenerator(
     }
 
     private fun generateBuildGradle(dir: File, config: WebViewAppConfig, slug: String) {
-        val buildFile = File(dir, "build.gradle.kts")
-        buildFile.parentFile?.mkdirs()
-
         val appId = config.app.applicationId
         val slugName = appId.substringAfterLast(".", slug)
-
-        javaClass.getResourceAsStream("/template-build.gradle.kts")?.use { stream ->
-            val template = stream.bufferedReader().readText()
-            val content = template
-                .replace("\${SLUG}", slug)
-                .replace("\${SLUG_NAME}", slugName)
-                .replace("\${APP_ID}", appId)
-                .replace("\${VERSION_CODE}", config.app.versionCode.toString())
-                .replace("\${VERSION_NAME}", config.app.versionName)
-                .replace("\${SIGNING_KEY_ALIAS}", config.signing.keyAlias ?: "")
-                .replace("\${JAVA_SRC_DIR}", projectRoot.resolve("code/app/src/main/java").absolutePath)
-                .replace("\${PROGUARD_RULES}", projectRoot.resolve("code/app/proguard-rules.pro").absolutePath)
-                .replace("\${BUILD_DIR}", "build")
-
-            buildFile.writeText(content)
-        } ?: generateBuildGradleInline(dir, config, slug, slugName, appId)
+        generateBuildGradleInline(dir, config, slug, slugName, appId)
     }
 
     private fun generateBuildGradleInline(dir: File, config: WebViewAppConfig, slug: String, slugName: String, appId: String) {
