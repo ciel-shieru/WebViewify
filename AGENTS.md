@@ -98,3 +98,10 @@ signing:   # keyAlias
 - **Unit tests require JVM attach** — Mockito on Temurin 21 needs `-XX:+EnableDynamicAgentLoading` and `-Djdk.attach.allowAttachSelf=true`. Already configured in `build.gradle.kts`; if tests fail, check these flags are present.
 - **Runtime components not wired yet** — `PasskeyManager`, `PushNotificationManager`, `UserDataManager` are compiled but not wired to `MainActivity` (ADR-0011 follow-up F-09). Changing them must not break `MainActivity`.
 - **AssetLinks use placeholder fingerprint** — `DigitalAssetLinksGenerator` emits `00:00:...` placeholder in `build/assetlinks/`. Release builds must replace this with the real signing cert fingerprint (ADR-0002, ADR-0003).
+- **Dual-template sync** — Any new dependency or config change for generated apps must be added to BOTH `settings.gradle.kts` `bootstrapGeneratedBuildFile()` AND `AppGenerator.kt` `generateBuildGradleInline()`. Missing one breaks first-build (ADR-0005).
+- **Permission shorthands map to different constants at runtime** — `permissions: [camera]` in config.yaml maps to `android.permission.CAMERA` in the manifest, but `PermissionRequest.RESOURCE_VIDEO_CAPTURE` at runtime in `HardenedWebChromeClient`. They are different constant sets (ADR-0011).
+- **Subresource blocking uses `shouldInterceptRequest`, not `onLoadResource`** — `onLoadResource` was deprecated at API 36. Dangerous schemes are blocked by returning a 403 `WebResourceResponse` from `shouldInterceptRequest` (ADR-0010).
+- **`onRenderProcessGone` must return `true`** — Returning `false` kills the host process. The current implementation returns `true` and calls `view.reload()` to keep the user in-app.
+- **PiP manifest attribute is `android:supportsPictureInPicture`, NOT `android:pictureInPictureMode`** — The latter is invalid and would silently break PiP support (ADR-0011).
+- **`android:fullBackupContent="false"` is invalid at AGP 9** — Use `android:dataExtractionRules="@xml/data_extraction_rules"` instead (ADR-0010).
+- **`org.gradle.warning.mode=summary` is intentionally absent** from `gradle.properties` to keep deprecation warnings verbose for CI (ADR-0009).
