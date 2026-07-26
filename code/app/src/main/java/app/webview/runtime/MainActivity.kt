@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -189,11 +191,13 @@ fun WebViewComposeContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .consumeWindowInsets(WindowInsets.systemBars)
+            .windowInsetsPadding(WindowInsets.systemBars)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
+                .windowInsetsPadding(WindowInsets.ime)
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -215,12 +219,15 @@ fun WebViewComposeContent(
             )
         }
 
-        SnackbarHost(
-            hostState = webViewClient.snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 8.dp)
-        )
+        MaterialTheme {
+            SnackbarHost(
+                hostState = webViewClient.snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .windowInsetsPadding(WindowInsets.ime)
+            )
+        }
     }
 
     LaunchedEffect(errorState.value) {

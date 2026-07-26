@@ -66,7 +66,8 @@ $permissions$pipFeature$queries
         <activity
             android:name="app.webview.runtime.MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"$pipActivityAttribute>
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"$pipActivityAttribute>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
