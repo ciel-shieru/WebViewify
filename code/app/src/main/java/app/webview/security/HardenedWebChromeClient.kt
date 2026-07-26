@@ -3,6 +3,7 @@ package app.webview.security
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
 import android.view.View
 import android.view.ViewGroup
@@ -11,16 +12,29 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
+import app.webview.config.getFromAppConfigList
 
-class HardenedWebChromeClient(
+open class HardenedWebChromeClient(
     private val originAllowlist: OriginAllowlist,
-    private val context: Context
+    private val context: Context,
+    @get:VisibleForTesting internal val permissionShorthands: List<String> = getFromAppConfigList("PERMISSIONS") ?: emptyList()
 ) : WebChromeClient() {
 
     companion object {
         private const val TAG = "HardenedWebChromeClient"
+
+        /** Maps app-config permission shorthand (matching ManifestGenerator.mapPermissions) to PermissionRequest.RESOURCE_* constants. */
+        @Suppress("unused")
+        private val RESOURCE_BY_PERM: Map<String, String> = mapOf(
+            "camera" to PermissionRequest.RESOURCE_VIDEO_CAPTURE,
+            "microphone" to PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        )
+
+        @VisibleForTesting
+        internal fun getResourceByPerm(): Map<String, String> = RESOURCE_BY_PERM
     }
 
+    private val allowedResources: Set<String> = permissionShorthands.mapNotNull { RESOURCE_BY_PERM[it] }.toSet()
     private var isActivityResumed: Boolean = false
     private var customView: View? = null
     private var customViewCallback: CustomViewCallback? = null
@@ -213,9 +227,7 @@ class HardenedWebChromeClient(
         return originAllowlist.isAllowedOrigin(origin) && isActivityResumed
     }
 
-    private fun isResourceAllowed(resource: String): Boolean {
-        return originAllowlist.getAllowedSchemes().contains(resource.lowercase())
-    }
+    private fun isResourceAllowed(resource: String): Boolean = resource in allowedResources
 
     private fun showProgressBar() {
     }
