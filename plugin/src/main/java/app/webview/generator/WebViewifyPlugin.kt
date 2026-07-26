@@ -191,7 +191,7 @@ class WebViewifyPlugin : Plugin<Project> {
 
     private fun registerCleanBeforeAssemble(project: Project) {
         val generatedSubprojects = project.subprojects.filter {
-            it.projectDir.name.startsWith("generated_")
+            it.path.startsWith(":generated:")
         }
 
         if (generatedSubprojects.isEmpty()) {
@@ -241,7 +241,7 @@ class WebViewifyPlugin : Plugin<Project> {
 
     private fun registerAggregatedTasks(project: Project) {
         val generatedSubprojects = project.subprojects.filter {
-            it.projectDir.name.startsWith("generated_")
+            it.path.startsWith(":generated:")
         }
 
         if (generatedSubprojects.isEmpty()) {
