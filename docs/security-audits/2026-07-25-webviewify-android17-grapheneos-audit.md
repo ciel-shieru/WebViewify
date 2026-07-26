@@ -488,17 +488,17 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 |---|-------|--------|----------|
 | 1 | Foundations | PASS | (F-01 closed by ADR-0008) |
 | 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 |
-| 3 | Permissions model | PARTIAL | F-06, F-19 |
+| 3 | Permissions model | PARTIAL | (F-06 closed by ADR-0011) F-19 |
 | 4 | Data protection & storage | PARTIAL | F-14, F-23, F-31 |
 | 5 | Crypto / Keystore | N/A | no app-managed secrets |
 | 6 | Biometrics | N/A | no biometric-gated secrets |
 | 7 | Attestation | N/A | out of threat model |
 | 8 | Network security | PASS | (pinning intentionally off) |
 | 9 | IPC hardening | PASS (mostly) | F-26 |
-| 10 | Foreground services | PARTIAL | F-08, F-17 |
+| 10 | Foreground services | PARTIAL | (F-08 closed by ADR-0011) F-17 |
 | 11 | Native mitigations | N/A | no native code |
 | 12 | Packaging/signing/AOT | PARTIAL | F-18, F-21, F-23 |
-| 13 | WebView security | PARTIAL | F-02, F-04, F-06, F-10 |
+| 13 | WebView security | PARTIAL | (F-02/F-04/F-06 closed by ADR-0010/0011) F-10 |
 | 14 | Privacy & identifiers | PARTIAL | F-13 |
 | 15 | Package visibility | PASS (prod) | F-27 (test only) |
 | 16 | Content/file sharing | N/A | no FileProvider needed |
@@ -547,12 +547,12 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 ### High
 
 - [x] **F-02** — Safe Browsing never enabled; hits not handled. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** (`fix(security): [SECURITY] close audit F-02/F-04/F-05/F-13/F-20/F-26 per ADR-0010`).
-- [ ] **F-03** — `PasskeyManager.initialize()` missing `return` (latent; F-09 wire-up not done). Open. Tracked in §Recommended Remediation Order step 4.
+- [x] **F-03** — `PasskeyManager.initialize()` missing `return` — passkeys enabled even when config disabled. **Closed by [ADR-0011](0011-resolve-open-high-audit-findings-f-03-f-06-f-08.md)** (`fix(security): [SECURITY] close audit F-03 per ADR-0011 — passkey opt-in return bug`). Added `return Result.success(Unit)` and unit test in `PasskeyManagerTest.kt`.
 - [x] **F-04** — `onLoadResource` only logs dangerous schemes. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — moved to `shouldInterceptRequest` returning a 403 `WebResourceResponse`.
 - [x] **F-05** — `onRenderProcessGone` returns `false` (crash). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — now returns `true` and calls `view.reload()`.
-- [ ] **F-06** — `isResourceAllowed` maps `PermissionRequest` resources against URI schemes. Open. Tracked in §Recommended Remediation Order step 2.
+- [x] **F-06** — `isResourceAllowed` compares `PermissionRequest` resources against URI schemes (broken). **Closed by [ADR-0011](0011-resolve-open-high-audit-findings-f-03-f-06-f-08.md)** (`fix(security): [SECURITY] close audit F-06 per ADR-0011 — PermissionRequest resource mapping`). Added `RESOURCE_BY_PERM` map and `allowedResources` set in `HardenedWebChromeClient`; unit tests in `HardenedWebChromeClientPermissionTest.kt`.
 - [x] **F-07** — GMS-only `credentials-play-services-auth` + Firebase dependency. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both removed; `androidx.credentials:credentials` (GMS-free) is the sole Credentials dependency.
-- [ ] **F-08** — Generated manifest emits invalid `android:pictureInPictureMode` attribute. Open. Tracked in §Recommended Remediation Order step 2.
+- [x] **F-08** — Generated manifest emits invalid `android:pictureInPictureMode` attribute (PiP silently non-functional). **Closed by [ADR-0011](0011-resolve-open-high-audit-findings-f-03-f-06-f-08.md)** (`fix(security): [SECURITY] close audit F-08 per ADR-0011 — manifest supportsPictureInPicture attribute`). Replaced with `android:supportsPictureInPicture="true"` + `android:resizeableActivity="true"`. Unit tests in `ManifestGeneratorTest.kt`.
 
 ### Medium
 
@@ -586,13 +586,14 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Status Summary
 
-| Severity | Total | Closed by this batch (ADR-0010) | Closed previously (ADR-0008) | Still open |
-|---|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 1 (F-01) | 0 |
-| HIGH | 7 | 4 (F-02, F-04, F-05, F-07) | 0 | 3 (F-03, F-06, F-08) |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
-| **Total** | **32** | **12** | **1** | **19** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Still open |
+|---|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 |
+| HIGH | 7 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
+| **Total** | **32** | **12** | **3** | **1** | **19** |
 
-Closed in this batch: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 1 partial (F-10, F-24).
-Cumulative (post-ADR-0008 + post-ADR-0010): 13 / 32 closed.
+Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
+Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
+Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011): 16 / 32 closed.
