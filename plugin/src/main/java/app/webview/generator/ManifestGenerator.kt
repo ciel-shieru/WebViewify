@@ -55,7 +55,6 @@ $permissions$pipFeature$queries
 
     <application
         android:allowBackup="false"
-        android:fullBackupContent="@xml/data_extraction_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
