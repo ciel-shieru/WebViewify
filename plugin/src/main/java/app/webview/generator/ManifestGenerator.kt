@@ -26,7 +26,8 @@ class ManifestGenerator {
         }
 
         val pipActivityAttribute = if (config.nativeUi.pipEnabled) {
-            "\n            android:pictureInPictureMode=\"true\""
+            "\n            android:supportsPictureInPicture=\"true\"" +
+            "\n            android:resizeableActivity=\"true\""
         } else {
             ""
         }
