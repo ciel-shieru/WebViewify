@@ -90,6 +90,7 @@ signing:   # keyAlias
 - **`generated/` is gitignored** but included as Gradle subprojects via `settings.gradle.kts`. Always run `generateWebViewApps` after adding/editing app configs before building.
 - **Settings.gradle.kts bootstraps** a stub `build.gradle.kts` for each `generated/<slug>/` on first discovery. The stub wires `assembleDebug` → `cleanBeforeAssemble` → `generateWebViewApps` dependencies.
 - **Java 21**, not 17. All source/target compat is JVM 21.
+- **minSdk = 26 is intentional** — audience includes older GrapheneOS-eligible devices. A previous bump to 30 was reverted because it broke the build. Do not raise minSdk without a separate ADR.
 - **Android 17 (API 37)** is a forward-looking target. The `android.suppressUnsupportedCompileSdk=37.0` flag in `gradle.properties` is required.
 - **Lint aborts on error** (`abortOnError = true`). See `code/app/lint.xml` for intentional suppressions.
 - **`developer.android.com` fetches time out** — use `curl` for Android docs.
