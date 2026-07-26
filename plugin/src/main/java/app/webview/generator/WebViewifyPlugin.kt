@@ -212,13 +212,6 @@ class WebViewifyPlugin : Plugin<Project> {
                 }
             }
         }
-
-        generatedSubprojects.forEach { subproject ->
-            val assembleDebugTask = subproject.tasks.findByName("assembleDebug")
-            if (assembleDebugTask != null) {
-                assembleDebugTask.dependsOn("cleanAllGeneratedApps")
-            }
-        }
     }
 
     private fun generateAssetLinks(config: WebViewAppConfig, slug: String, assetlinksRoot: File) {
