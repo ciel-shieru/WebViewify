@@ -20,6 +20,24 @@ rootProject.name = "WebViewify"
 include(":code:app")
 includeBuild("plugin")
 
+fun readApplicationIdFromConfig(configFile: File): String? {
+    try {
+        val content = configFile.readText()
+        val match = Regex("applicationId:\\s*(.+)").find(content)
+        if (match != null) {
+            val raw = match.groupValues[1].trim()
+            // Strip surrounding quotes if present
+            val cleaned = raw.removeSurrounding("\"").removeSurrounding("'")
+            if (cleaned.isNotEmpty()) {
+                return cleaned
+            }
+        }
+    } catch (e: Exception) {
+        // Fall through to default
+    }
+    return null
+}
+
 val appsDir = file("apps")
 if (appsDir.isDirectory) {
     for (child in appsDir.listFiles().orEmpty().sortedBy { it.name }) {
@@ -28,19 +46,19 @@ if (appsDir.isDirectory) {
         if (!configFile.isFile) continue
         val slug = child.name
         val genDir = file("generated/$slug")
+        val appId = readApplicationIdFromConfig(configFile) ?: "app.webview.$slug"
 
         include("generated:$slug")
         project(":generated:$slug").projectDir = genDir
 
         if (!genDir.isDirectory) {
             genDir.mkdirs()
-            bootstrapGeneratedBuildFile(genDir, slug)
+            bootstrapGeneratedBuildFile(genDir, slug, appId)
         }
     }
 }
 
-fun bootstrapGeneratedBuildFile(dir: File, slug: String) {
-    val appId = "app.webview.$slug"
+fun bootstrapGeneratedBuildFile(dir: File, slug: String, appId: String) {
     val slugName = appId.substringAfterLast(".", slug)
 
     dir.toPath().resolve("build.gradle.kts").toFile().writeText("""
