@@ -1,90 +1,100 @@
 # WebViewify — Agent Instructions
 
-## Project Type
-Kotlin/Gradle Android multi-project: shared WebView runtime template + Gradle plugin that generates one installable APK/AAB per `apps/<slug>/config.yaml`.
+## What This Is
 
-## Rules
+Kotlin/Gradle Android monorepo: a hardened WebView runtime template (`code/app/`) + a Gradle plugin (`plugin/`) that generates one installable APK/AAB per `apps/<slug>/config.yaml`. Generated modules live under `generated/<slug>/`.
 
-- **Accuracy over speed** — Always prioritize correctness and thoroughness.
-- **Version control** — Git-commit all verified, working changes. All commit messages must follow the Conventional Commits specification. Security-related changes must be clearly labelled as `[SECURITY]` in the commit message.
-- **Building code** — Plan changes first, use subagents to analyze the current codebase, use web search/fetch to research, then use subagents to implement.
-- **Stuck troubleshooting** — Use web search freely; compare and validate multiple search results before deciding on a solution.
-- **Android Developer website** — The built-in web fetch tool times out with no response when fetching from `developer.android.com`. Use shell tools like `curl` instead to retrieve content from this site.
-- **Build failures** — Always clean all caches and `generated/` before retrying (`./gradlew clean` + remove `build/` and `generated/` directories).
-- **ADR documentation** — Any new feature or security-related change (hardening, fixes, etc.) must be documented as part of an ADR in `docs/adr/`.
+## Toolchain
 
-## ADR-0001 Objectives & Principles (Always Factor These In)
+- **Java 21** (Temurin, managed by `mise` in `.mise.toml`)
+- **AGP 9.3.1**, Gradle 9.6.1, Kotlin 2.4.10
+- **compileSdk/targetSdk = 37** (Android 17; future Android API, suppressed via `android.suppressUnsupportedCompileSdk=37.0` in `gradle.properties`)
+- `ANDROID_HOME=/path/to/user/.android-sdk`; install `platforms;android-37.0` and `build-tools;37.0.0` via `sdkmanager`
+- All pinned versions in `gradle/libs.versions.toml`
 
-- **Secure, lightweight, and modern** — The app must prioritize security, minimal codebase + binary size, and modern APIs. Never use outdated or deprecated dependencies, libraries, or Android APIs. Remove any code that isn't necessary to fulfill documented ADR features or security hardening requirements.
-- **One app per website** — Each `apps/<slug>/config.yaml` produces one installable Android app. Never build a multi-tenant app that switches sites at runtime.
-- **Isolated WebView data** — Each generated app must have its own `applicationId` and app-private WebView data directory. No sharing of cookies, sessions, cache, or WebView profile data across generated apps.
-- **Navigation policy** — WebView is not a browser. Only load URLs from configured `allowedOrigins`. Block `http://`, `file://`, `content://`, `data:`, `javascript:`, and unknown schemes by default. Handle `mailto:`, `tel:`, `sms:` only through explicit Android intents after allowlist validation.
-- **No JavaScript-native bridges** — Never use `addJavascriptInterface`, `WebMessagePort`, `postWebMessage`, or `WebViewCompat.addWebMessageListener` unless a future ADR explicitly approves it.
-- **Passkeys via Credential Manager** — Use AndroidX WebKit passkey support, not custom JavaScript bridges. Requires Digital Asset Links association between app identity and website identity.
-- **Web Push over native push** — Prefer standards-based browser Web Push (exposed by WebView) over native FCM/UnifiedPush. Do not polyfill Push API, Notifications API, or service worker events via injected JavaScript.
-- **Minimal permissions** — Default manifest includes only `INTERNET`. Camera, microphone, geolocation, notifications, and downloads are opt-in per app config. No analytics, ad SDKs, or tracking SDKs.
-- **No third-party SDKs** — Never add tracking, analytics, or advertising dependencies to the template.
-- **Deterministic artifacts** — Produce reproducible, CI-friendly APK/AAB outputs per generated app with proper signing and assetlinks.json generation.
-- **Safe Browsing** — Enable Safe Browsing when supported by the WebView provider. Handle hits by navigating back to safety.
-- **No shared user ID** — Never use `sharedUserId`. Keep each generated app single-process by default.
-- **Opt-in features** — Push notifications, passkeys, app links, and native UI components are all opt-in via config, not enabled by default.
+## Build Commands
 
-## Quick Commands
+The plugin is an `includeBuild` composite — no separate `:plugin:jar` step needed.
 
 ```bash
-# Build a debug APK for one or more apps (e.g. exampleapp, exampleweb)
-./gradlew :plugin:jar          # compile the generator plugin
-./gradlew validateWebViewAppConfigs   # validate all apps/*/config.yaml
-./gradlew generateWebViewApps          # produce generated/<slug>/ modules
-./gradlew :generated:<slug>:assembleDebug   # build a specific app
+# Validate all configs
+./gradlew validateWebViewAppConfigs --no-daemon
 
-# Unit tests
+# Generate app modules from apps/*/config.yaml → generated/<slug>/
+./gradlew generateWebViewApps --no-daemon
+
+# Build debug APKs for ALL generated apps (root-level compose)
+./gradlew assembleDebug --no-daemon
+
+# Build a specific app's debug APK
+./gradlew :generated:<slug>:assembleDebug --no-daemon
+
+# Unit tests (plugin + code/app + generated modules)
 ./gradlew test --no-daemon
 
-# E2E instrumentation tests (requires connected device/emulator)
+# E2E instrumentation tests (requires connected device/emulator running API 37)
 ./gradlew connectedAndroidTest --no-daemon
 
-# Lint
+# Lint (aborts on error)
 ./gradlew lint --no-daemon
 ```
 
-## Architecture
+Full CI pipeline order: `validateWebViewAppConfigs` → `lint` → `assembleDebug` → `test`.
 
-- **`code/app/`** — Hardened Kotlin Android WebView runtime (Jetpack Compose UI, `MainActivity.kt`). Security layers: `HardenedWebViewClient`, `HardenedWebChromeClient`, `OriginAllowlist`, `SafeBrowsingHelper`, `PasskeyManager`, `PushNotificationManager`.
-- **`plugin/`** — Gradle plugin (`WebViewifyPlugin.kt`) that discovers `apps/*/config.yaml`, validates configs, and generates per-app Android modules under `generated/<slug>/`.
-- **`apps/<slug>/`** — Config files. Each slug produces one Android app with a unique `applicationId` and isolated WebView data directory.
+### Release builds
 
-## Config Schema (`apps/<slug>/config.yaml`)
+Require a keystore at `generated/<slug>/build/signing.jks` (or `KEYSTORE_PATH` env var). The `scripts/ci/build-release.sh <slug>` convenience script creates debug keystores and assembles per-app APKs.
+
+## Directory Layout
+
+- `code/app/` — Runtime template: `MainActivity.kt`, `HardenedWebViewClient`, `HardenedWebChromeClient`, `OriginAllowlist`, `SafeBrowsingHelper`, `PasskeyManager`, `PushNotificationManager`, etc.
+- `plugin/` — Gradle plugin (`WebViewifyPlugin.kt`): discovers configs, validates, generates `generated/` modules. Registers `validateWebViewAppConfigs`, `generateWebViewApps`, `verifyConnectionContainment`.
+- `apps/<slug>/config.yaml` — Per-app configuration (10 apps; see directory).
+- `generated/<slug>/` — Gitignored. Generated by `generateWebViewApps`. The bootstrap stub in `settings.gradle.kts` ensures tasks depend on generation.
+- `scripts/ci/` — CI helper scripts. `lint.sh`, `test-unit.sh`, `test-e2e.sh`, `validate.sh`, `build-release.sh`.
+- `docs/adr/` — Architecture Decision Records (11 documents).
+
+## Security Constraints (from ADR-0001)
+
+These are non-negotiable. Violations will break the app's security model:
+
+- **One app per website** — Never build a multi-tenant app.
+- **Isolated WebView data** — Unique `applicationId` per app, no shared cookies/cache across generated apps.
+- **Navigation policy** — Only `allowedOrigins`. Block `http://`, `file://`, `content://`, `data:`, `javascript:`, unknown schemes. Allow `mailto:`, `tel:`, `sms:` only via validated Android intents.
+- **No JS-native bridges** — Never use `addJavascriptInterface`, `WebMessagePort`, `postWebMessage`, or `WebViewCompat.addWebMessageListener` unless a future ADR explicitly approves.
+- **Minimal permissions** — Only `INTERNET` by default. Camera, mic, geo, notifications, downloads are opt-in per config.
+- **No third-party SDKs** — No analytics, ad, or tracking dependencies.
+- **No `sharedUserId`** — Each app is single-process.
+- **Safe Browsing** — Enable when WebView provider supports it.
+- **Passkeys via Credential Manager** — Not custom JS bridges.
+- **No Custom Tabs or deep-links (ADR-0006)** — `androidx.browser` dependency removed. No `ACTION_VIEW`/`BROWSABLE`/`autoVerify` intent filters. `MainActivity` ignores `intent.data` and always loads `startUrl`. The `appLinks` and `customTabs` config keys are rejected by validation. Verify containment with `./gradlew verifyConnectionContainment`.
+- **Iframe origins must be allowlisted (ADR-0007)** — Non-main-frame navigations share the same `allowedOrigins`. Third-party iframe origins (CDNs, OAuth, etc.) must appear in `site.allowedOrigins` or the iframe will be blocked.
+
+## Config Schema (abbreviated)
+
+Full schema in `docs/adr/0001-secure-android-webview-template-apps.md`. Key sections:
 
 ```yaml
-app:
-  name: ExampleApp
-  applicationId: app.webview.exampleapp
-  versionName: 1.0.0
-  versionCode: 10000
-
-site:
-  startUrl: https://exampleapp.example.com/
-  allowedOrigins: [https://exampleapp.example.com]
-  allowedSchemes: [mailto, tel]
-
-webView:
-  javaScriptEnabled: true
-  domStorageEnabled: true
-  allowThirdPartyCookies: false
-  # ... (see ADR-0001 for full schema)
-
-passkeys:
-  enabled: false
-  relyingPartyId: null
-
-pushNotifications:
-  enabled: false
-  mode: none   # none | web-push | native
+app:       # name, applicationId, versionName, versionCode
+site:      # startUrl, allowedOrigins, allowedSchemes
+webView:   # javaScriptEnabled, domStorageEnabled, safeBrowsing, etc.
+permissions: # [internet, camera, microphone, ...]  (opt-in)
+pushNotifications: # enabled, mode (none|web-push|native)
+passkeys:  # enabled, relyingPartyId
+nativeUi:  # topBar, pullToRefresh, offlineScreen
+signing:   # keyAlias
 ```
 
-## Environment
+## Gotchas
 
-- Java 17 (configured via `.mise.toml`, `ANDROID_HOME` set to `/path/to/user/.android-sdk`)
-- `gradle/libs.versions.toml` — version catalog with all dependency versions.
-
+- **`generated/` is gitignored** but included as Gradle subprojects via `settings.gradle.kts`. Always run `generateWebViewApps` after adding/editing app configs before building.
+- **Settings.gradle.kts bootstraps** a stub `build.gradle.kts` for each `generated/<slug>/` on first discovery. The stub wires `assembleDebug` → `cleanBeforeAssemble` → `generateWebViewApps` dependencies.
+- **Java 21**, not 17. All source/target compat is JVM 21.
+- **Android 17 (API 37)** is a forward-looking target. The `android.suppressUnsupportedCompileSdk=37.0` flag in `gradle.properties` is required.
+- **Lint aborts on error** (`abortOnError = true`). See `code/app/lint.xml` for intentional suppressions.
+- **`developer.android.com` fetches time out** — use `curl` for Android docs.
+- **Clean on build failure**: `./gradlew clean --no-daemon` + delete `generated/` contents when generation breaks.
+- **AGP 9 has built-in Kotlin** — `org.jetbrains.kotlin.android` plugin is removed. The `kotlin-compose` plugin (`org.jetbrains.kotlin.plugin.compose`) is still required. Applying either on generated modules will break the build.
+- **Unit tests require JVM attach** — Mockito on Temurin 21 needs `-XX:+EnableDynamicAgentLoading` and `-Djdk.attach.allowAttachSelf=true`. Already configured in `build.gradle.kts`; if tests fail, check these flags are present.
+- **Runtime components not wired yet** — `PasskeyManager`, `PushNotificationManager`, `UserDataManager` are compiled but not wired to `MainActivity` (ADR-0011 follow-up F-09). Changing them must not break `MainActivity`.
+- **AssetLinks use placeholder fingerprint** — `DigitalAssetLinksGenerator` emits `00:00:...` placeholder in `build/assetlinks/`. Release builds must replace this with the real signing cert fingerprint (ADR-0002, ADR-0003).
