@@ -26,7 +26,6 @@ fun readApplicationIdFromConfig(configFile: File): String? {
         val match = Regex("applicationId:\\s*(.+)").find(content)
         if (match != null) {
             val raw = match.groupValues[1].trim()
-            // Strip surrounding quotes if present
             val cleaned = raw.removeSurrounding("\"").removeSurrounding("'")
             if (cleaned.isNotEmpty()) {
                 return cleaned
@@ -38,6 +37,33 @@ fun readApplicationIdFromConfig(configFile: File): String? {
     return null
 }
 
+fun readVersionCodeFromConfig(configFile: File): Int? {
+    try {
+        val content = configFile.readText()
+        val match = Regex("versionCode:\\s*(\\d+)").find(content)
+        return match?.groupValues?.get(1)?.toIntOrNull()
+    } catch (e: Exception) {
+        return null
+    }
+}
+
+fun readVersionNameFromConfig(configFile: File): String? {
+    try {
+        val content = configFile.readText()
+        val match = Regex("versionName:\\s*(.+)").find(content)
+        if (match != null) {
+            val raw = match.groupValues[1].trim()
+            val cleaned = raw.removeSurrounding("\"").removeSurrounding("'")
+            if (cleaned.isNotEmpty()) {
+                return cleaned
+            }
+        }
+        return null
+    } catch (e: Exception) {
+        return null
+    }
+}
+
 val appsDir = file("apps")
 if (appsDir.isDirectory) {
     for (child in appsDir.listFiles().orEmpty().sortedBy { it.name }) {
@@ -47,18 +73,20 @@ if (appsDir.isDirectory) {
         val slug = child.name
         val genDir = file("generated/$slug")
         val appId = readApplicationIdFromConfig(configFile) ?: "app.webview.$slug"
+        val versionCode = readVersionCodeFromConfig(configFile) ?: 1
+        val versionName = readVersionNameFromConfig(configFile) ?: "1.0.0"
 
         include("generated:$slug")
         project(":generated:$slug").projectDir = genDir
 
         if (!genDir.isDirectory) {
             genDir.mkdirs()
-            bootstrapGeneratedBuildFile(genDir, slug, appId)
+            bootstrapGeneratedBuildFile(genDir, slug, appId, versionCode, versionName)
         }
     }
 }
 
-fun bootstrapGeneratedBuildFile(dir: File, slug: String, appId: String) {
+fun bootstrapGeneratedBuildFile(dir: File, slug: String, appId: String, versionCode: Int, versionName: String) {
     val slugName = appId.substringAfterLast(".", slug)
 
     dir.toPath().resolve("build.gradle.kts").toFile().writeText("""
@@ -120,8 +148,8 @@ android {
         applicationId = "$appId"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = $versionCode
+        versionName = "$versionName"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -186,6 +214,7 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.swiperefreshlayout)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.activity)
 
     // Jetpack Compose BOM for version alignment
     implementation(platform(libs.compose.bom))
