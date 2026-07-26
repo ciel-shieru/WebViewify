@@ -105,3 +105,9 @@ signing:   # keyAlias
 - **PiP manifest attribute is `android:supportsPictureInPicture`, NOT `android:pictureInPictureMode`** — The latter is invalid and would silently break PiP support (ADR-0011).
 - **`android:fullBackupContent="false"` is invalid at AGP 9** — Use `android:dataExtractionRules="@xml/data_extraction_rules"` instead (ADR-0010).
 - **`org.gradle.warning.mode=summary` is intentionally absent** from `gradle.properties` to keep deprecation warnings verbose for CI (ADR-0009).
+- **`CookiePolicy.applyDefaults` still hardcodes third-party cookies off** — it ignores `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` from config. If you enable it in config.yaml, you must also update `CookiePolicy.kt` (audit F-11).
+- **`WebViewHardening.applyHardening` does not wire downloads** — `WEBVIEW_ENABLE_DOWNLOADS` is generated into `AppConfig` but `applyHardening` has no `DownloadListener` registration. An agent adding download support needs to add it manually.
+- **`applyDebugSettings` is dead code** — defined in `WebViewHardening` but never called from `MainActivity` (audit F-12).
+- **`onRestoreInstanceState` is a no-op** — WebView state is saved in `onSaveInstanceState` but never restored (audit F-31).
+- **`MainActivity.handleIntent(intent)` ignores its parameter** — by design (ADR-0006). Only loads `start_url`. Add `@Suppress("UNUSED_PARAMETER")` with ADR reference, don't "fix" it.
+- **Safe Browsing has two enablement paths** — `applyHardening` calls `WebSettingsCompat.setSafeBrowsingEnabled` (static flag) AND `safeBrowsingHelper.enable(webView)` (runtime instance). Both are required; don't remove one thinking it's a duplicate.
