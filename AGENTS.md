@@ -9,6 +9,7 @@ Kotlin/Gradle Android multi-project: shared WebView runtime template + Gradle pl
 - **Version control** — Git-commit all verified, working changes. All commit messages must follow the Conventional Commits specification. Security-related changes must be clearly labelled as `[SECURITY]` in the commit message.
 - **Building code** — Plan changes first, use subagents to analyze the current codebase, use web search/fetch to research, then use subagents to implement.
 - **Stuck troubleshooting** — Use web search freely; compare and validate multiple search results before deciding on a solution.
+- **Android Developer website** — The built-in web fetch tool times out with no response when fetching from `developer.android.com`. Use shell tools like `curl` instead to retrieve content from this site.
 - **Build failures** — Always clean all caches and `generated/` before retrying (`./gradlew clean` + remove `build/` and `generated/` directories).
 - **ADR documentation** — Any new feature or security-related change (hardening, fixes, etc.) must be documented as part of an ADR in `docs/adr/`.
 
