@@ -218,6 +218,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 3. Wire `WEBVIEW_ENABLE_DOWNLOADS` into a `DownloadListener` registration (disabled → no listener → downloads blocked; enabled → `DownloadManager`-based download with a confirm UI). ADR-0001 requires the native multi-profile file picker for uploads, not a download free-for-all.
 4. Add unit tests asserting each config flag is honored.
 
+**Fix (2026-07-28, ADR-0017):** Resolution 3 is complete. `WebViewHardening.applyHardening` now registers a `DownloadListener` iff `WEBVIEW_ENABLE_DOWNLOADS=true`. The listener body re-validates the download URL against `OriginAllowlist` (defence in depth — the request already passed `shouldInterceptRequest`'s origin check) and dispatches to `DownloadManager` with `VISIBILITY_VISIBLE` (user sees the download in the system notification shade). When `WEBVIEW_ENABLE_DOWNLOADS=false` (the default and the posture for all 10 shipping configs), no listener is registered, so any download attempt is silently blocked. The opt-in posture requires a non-trivial `enableDownloadsJustification` string (enforced by `validateDownloadJustification` per Resolution §4e). Unit test added: `WebViewHardeningDownloadTest`. Resolutions 1 (Safe Browsing) and 2 (`allowThirdPartyCookies` via F-11) were already addressed in ADR-0010 and ADR-0017 F-11 respectively. The remaining `safeBrowsing` half was closed in ADR-0010; `allowThirdPartyCookies` is closed in F-11 below. F-10 is now fully closed.
+
 ### F-11 · MEDIUM · `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config
 
 **Checklist:** §4; ADR-0001 ("If `allowThirdPartyCookies: true` is ever configured, the generator must require an explicit justification").
@@ -228,6 +230,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 1. Read `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` in `CookiePolicy.applyDefaults` and pass it to `setAcceptThirdPartyCookies`.
 2. Add a `ConfigValidator` rule that, if `allowThirdPartyCookies: true` for any config, the config **must** also carry an `allowThirdPartyCookiesJustification` string (new optional field); reject otherwise. Document the review-process requirement in ADR-0001.
 3. Keep first-party cookies `setAcceptCookie(true)` (per ADR-0001).
+
+**Fix (2026-07-28, ADR-0017):** Resolutions 1–3 are complete. `CookiePolicy.applyDefaults` reads `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` via `getFromAppConfigBoolean` and passes it to `CookieManager.setAcceptThirdPartyCookies`. The default `false` posture is preserved for all 10 shipping configs (none set `allowThirdPartyCookies: true`). The new `validateThirdPartyCookiesJustification` rule rejects configs that enable third-party cookies without a non-trivial, non-sentinel justification string. The justification value is emitted into the generated `AppConfig` as `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES_JUSTIFICATION` for audit-trail visibility. ADR-0002 §"Cookie Policy" reconciled. Unit test added: `CookiePolicyTest`. F-11 is closed.
 
 ### F-12 · MEDIUM · `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called
 
@@ -291,6 +295,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 3. Make `permissionCallbacks` a `ConcurrentHashMap` (see F-25).
 4. Add E2E tests for the grant/deny paths. (Ties into F-09 — only matters once push is wired up.)
 
+**Fix (2026-07-28, ADR-0017):** Resolutions 1–3 are complete. `PushNotificationManager.requestNotificationPermission(origin, onResult)` stores the actual callback (not `null`), and the constructor accepts an injected `ActivityResultLauncher<String>` (ADR-0016 wires the launcher from `MainActivity.registerForActivityResult`). On API ≥ 33, the launcher is invoked to trigger the system dialog. The map is now a `ConcurrentHashMap` with a non-nullable value type (`(Boolean) -> Unit`), which also closes F-25. `onRequestPermissionsResult(origin, granted)` invokes the stored callback with the actual grant result. The runtime wire-up (instantiation in `MainActivity`, registering the launcher) is ADR-0016's follow-up work; ADR-0017's F-17 fix is the prerequisite that makes ADR-0016's wire-up functional. Unit test added: `PushNotificationManagerPermissionTest`. F-17 is closed.
+
 ### F-18 · MEDIUM · `assetlinks.json` ships with all-zeros placeholder fingerprint
 
 **Checklist:** §12; ADR-0001 ("The generated `assetlinks.json` must use the release signing certificate fingerprint that the website will verify").
@@ -318,6 +324,15 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 3. Add `validatePushRequirements`: if `pushNotifications.enabled: true`, require `notifications` in `permissions`, `mode` in `{none, web-push, native}`, and (for native) a `registrationEndpoint` + `nativeProvider != none`.
 4. Add `validatePasskeysCertAvailable`: if `passkeys.enabled: true`, fail the release build if no signing certificate fingerprint is available (ties into F-18).
 5. Add unit tests for each rule (positive + negative).
+
+**Fix (2026-07-28, ADR-0017):** Resolutions 1–5 are complete. Five new rules added to `ConfigValidator`:
+- `validateWildcardOrigins`: allows `*.exact-host` only when the parent is in `allowedOrigins`; rejects bare `*`, `*.*`, nested `*.*.example.com`. The `HTTPS_ORIGIN_REGEX` was updated to optionally accept the `*.prefix` host form so validator and runtime agree on wildcard semantics (closes F-28).
+- `validatePermissionsList`: restricts entries to the `ManifestGenerator.mapPermissions` shorthand set (`internet`, `network_state`, `microphone`, `camera`, `notifications`, `coarse_location`, `fine_location`) plus literal `android.permission.*`. Typos like `camra` are rejected with an actionable error.
+- `validatePushRequirements`: requires `notifications` in `permissions`, a `mode` ∈ `{none, web-push, native}`, and (for `native`) a `registrationEndpoint` + a non-GMS `nativeProvider` (`{unifiedpush}` allowed; GMS providers rejected to prevent a re-introduction of the F-07/F-32 catalog).
+- `validatePasskeysCertAvailable`: fires on release builds (`KEYSTORE_PATH` set or project keystore at `generated/<slug>/build/signing.jks` present). Debug-build context is a no-op. Reference ADR-0019.
+- `validateDownloadJustification` + `validateThirdPartyCookiesJustification` (new, tied to F-10 §1b / F-11 §2): require a non-empty, non-sentinel justification when the opt-in flag is true.
+
+Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `PushRequirementsValidation`, `PasskeysCertAvailableValidation`, `JustificationValidation` in `ConfigValidatorTest.kt`. All 125 plugin tests pass. F-19 is closed.
 
 ### F-20 · MEDIUM · Deprecated `onBackPressed`; no Predictive Back
 
@@ -375,6 +390,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 
 **Resolution:** Use `java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()` (and drop the nullable type per F-17). Only relevant once push is wired (F-09/F-17).
 
+**Fix (2026-07-28, ADR-0017):** Side-effect of the F-17 fix. `permissionCallbacks` is now `java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()` with a non-nullable value type. The unit-test `ThreadSafety > permissionCallbacks is a ConcurrentHashMap` asserts the type at runtime. ADR-0017's audit-trail paperwork only flips F-17 in this commit; F-25 is flipped here as a side-effect of the F-17 fix (the audit summary table in §"Status Summary" below attributes both to ADR-0017 without double-counting). F-25 is closed.
+
 ### F-26 · LOW · `handleExternalScheme` uses implicit intent
 
 **Checklist:** §9, §17 (implicit `startActivity` on 14+ throws if unresolved).
@@ -398,6 +415,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 **Evidence:** `ConfigValidator.HTTPS_ORIGIN_REGEX` requires the host to start with `[a-zA-Z0-9]`, so `https://*.example.com` is rejected at validation time; yet `OriginAllowlist.matchesHostname` has wildcard-handling code (`startsWith("*.")`) that can never be reached via a validated config. The feature is half-implemented and inconsistent.
 
 **Resolution:** Either implement wildcard support per ADR-0001 (allow `*.host` where `host` is in `allowedOrigins`, ≤1 level) — adjust the regex + add `validateWildcardOrigins` (F-19) — or delete the `startsWith("*.")` branch in `OriginAllowlist.matchesHostname` to remove dead code. Pick one and document.
+
+**Fix (2026-07-28, ADR-0017):** Wildcard support is implemented per ADR-0001. The `HTTPS_ORIGIN_REGEX` is updated to optionally accept the `*.prefix` host form, and `validateWildcardOrigins` enforces the ADR-0001 rules (parent host must be in `allowedOrigins`, exactly one wildcard level, bare `*`/`*.*`/nested wildcards rejected). The pre-existing `OriginAllowlist.matchesHostname` `startsWith("*.")` branch is now reachable via a validated config, reconciling the half-implemented-wildcard inconsistency. The `WildcardMatching` test class in `OriginAllowlistTest.kt` continues to pass, exercising the now-fully-functional path. F-28 is closed.
 
 ### F-29 · LOW · No `StrictMode` in CI/emulator runs
 
@@ -467,12 +486,12 @@ These checklist items were verified as correctly implemented and need no action:
 - **§1 sandbox/AVB/FBE:** No reliance on escaping the UID sandbox; no mutable cross-reboot trust assumptions; single-process app. (F-01 is the only gap in this section.)
 - **§2 process isolation:** MainActivity is the only exported component (`exported="true"` launcher); no `isolatedProcess` services needed (no untrusted-content parsers outside the WebView renderer); no `taskDescription` reliance. (F-05 renderer-recovery is the gap.)
 - **§2/§3/§9 exported components:** `<application>` has no services/receivers/providers; template + generated manifests export only the launcher activity with `MAIN`/`LAUNCHER`. `verifyConnectionContainment` task + `scripts/ci/verify-connection-containment.sh` already enforce no `ACTION_VIEW`/`BROWSABLE`/`autoVerify`.
-- **§3 permissions manifest:** Template declares only `INTERNET`. No `READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE`. Dangerous perms are opt-in via config `permissions`. (F-06/F-19 are the gaps in *enforcement*.)
+- **§3 permissions manifest:** Template declares only `INTERNET`. No `READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE`. Dangerous perms are opt-in via config `permissions`. (F-06 closed by ADR-0011; F-19 closed by ADR-0017.)
 - **§4 storage:** App-internal storage only; `MODE_PRIVATE` (`context.getSharedPreferences("webview_config", MODE_PRIVATE)`); no `MANAGE_EXTERNAL_STORAGE`; no `FileProvider` (none needed); no auth tokens in `MediaStore`. `.gitignore` excludes `*.jks`/`*.keystore`/`*.p12`/`signing.properties`/`google-services.json`/`.env`/`.env.*`. (F-14 dataExtractionRules is the gap.)
 - **§7 attestation / §6 biometrics:** N/A — no biometric-gated secrets, no Play Integrity reliance, no server-side attestation flow (ADR-0001 threat model excludes compromised device). Passkey auth is brokered by the framework `CredentialManager` (when wired, per F-09).
 - **§8 network security:** `android:usesCleartextTraffic="false"` + `network_security_config.xml` with `cleartextTrafficPermitted="false"` and only `system` trust anchors. No custom `TrustManager`/`HostnameVerifier`. `onReceivedSslError` calls `handler.cancel()` (never `proceed()`). `onReceivedHttpAuthRequest` cancels. (Pinning intentionally off per ADR-0001 — acceptable.)
 - **§9/§13 intent/scheme hardening:** `shouldOverrideUrlLoading` (both overloads) blocks `http`, `file`, `content`, `data`, `javascript`, `intent://`, and untrusted `https`; routes `mailto`/`tel`/`sms` through `handleExternalScheme` with scheme-allowlist check; `about:blank` allowed. `javaScriptCanOpenWindowsAutomatically=false`, `setSupportMultipleWindows(false)`, `onCreateWindow` denies. No `addJavascriptInterface`/`WebMessagePort`/`postWebMessage`/`addWebMessageListener` (`grep` clean).
-- **§13 WebView settings:** `allowFileAccess`/`allowContentAccess` default false; `allowFileAccessFromFileURLs=false`; `allowUniversalAccessFromFileURLs=false`; `mixedContentMode=NEVER_ALLOW` default; `mediaPlaybackRequiresUserGesture=true` default; third-party cookies off (hardcoded — F-11 is about honoring config).
+- **§13 WebView settings:** `allowFileAccess`/`allowContentAccess` default false; `allowFileAccessFromFileURLs=false`; `allowUniversalAccessFromFileURLs=false`; `mixedContentMode=NEVER_ALLOW` default; `mediaPlaybackRequiresUserGesture=true` default; third-party cookies off by default (F-11 closed by ADR-0017 — the config flag is now honoured with a justification requirement); downloads off by default (F-10 closed by ADR-0017 — `enableDownloads: true` registers a `DownloadListener` that re-validates URLs against the allowlist before dispatching to `DownloadManager` with `VISIBILITY_VISIBLE`).
 - **§14 identifiers:** No hardware-ID usage; no `ANDROID_ID` usage; install-scoped config per `applicationId`. No clipboard OTP storage. No EXIF handling.
 - **§15 package visibility:** App does not query other packages (no `<queries>` needed) except the test manifest (F-27).
 - **§19 build/lint gate:** `lint { abortOnError = true; checkReleaseBuilds = true }` in template + generated. `isMinifyEnabled = true`, `isDebuggable = false` in release. No `android:sharedUserId`. No dex class loaders (no `DexClassLoader`).
@@ -499,7 +518,7 @@ These checklist items were verified as correctly implemented and need no action:
 2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk. (F-20 Predictive Back is the §17 individual migration now visible at `targetSdk=37`.)
 3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
 4. **F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.
-5. **F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.
+5. ~~**F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.~~ **Closed by ADR-0017** (2026-07-28). All four findings plus F-25 and F-28 (side effects). See ADR-0017 and the Developer Checklist below for the per-finding fix details.
 6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules.
 7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint.
 8. **F-23–F-32** — low-severity cleanup.
@@ -511,22 +530,24 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 ## Appendix A — Checklist Section Status Matrix
 
 > **2026-07-25 update — ADR-0008 accepted.** F-01 (`compileSdk`/`targetSdk` = 35, not 37) is closed. `compileSdk` and `targetSdk` are now 37 in all four locations (`gradle/libs.versions.toml`, `code/app/build.gradle.kts`, `settings.gradle.kts`, `plugin/.../AppGenerator.kt`). Verified end-to-end by `./gradlew :generated:exampleapp:assembleDebug`, whose APK reports `compileSdkVersion='37'`, `targetSdkVersion='37'`, `platformBuildVersionCode='37'` via `aapt2 dump badging`. The Android-17 platform gates (Certificate Transparency default-on, ECH, `ACCESS_LOCAL_NETWORK` mandatory enforcement, Safer Native DCL, BAL extension to `IntentSender`, Predictive Back default, large-screen orientation/resizability opt-out removal, conservative per-process memory limits, SELinux domain exit, GrapheneOS hardware-identifier restrictions) are now in effect at runtime. Behavioural-gate review recorded in `docs/adr/0008-adopt-android-17-api-37-as-baseline-target.md`. The status-matrix rows that F-01 gates (or that were PARTIAL purely because of F-01) are updated below. The remaining §17/§20/§26 individual findings (F-20 Predictive-Back migration, F-22 `ConnectivityManager` + `ACCESS_LOCAL_NETWORK` awareness) keep their separate remediation tracks.
+>
+> **2026-07-28 update — ADR-0017 accepted.** Step-5 (config-honouring and `ConfigValidator`) cluster closed: F-10 (allowThirdPartyCookies + enableDownloads halves), F-11, F-17, F-19, plus F-25 and F-28 as side effects. The status-matrix rows for §3 (Permissions model) and §13 (WebView security) and §10 (Foreground services) and §27 (Process boundary) and §12 (Packaging/signing/AOT) are updated below. The §12 row retains F-18 (assetlinks fingerprint), which ADR-0019's `finalizeAssetLinks` task is the follow-up that closes.
 
 | § | Topic | Status | Findings |
 |---|-------|--------|----------|
 | 1 | Foundations | PASS | (F-01 closed by ADR-0008) |
 | 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 |
-| 3 | Permissions model | PARTIAL | (F-06 closed by ADR-0011) F-19 |
+| 3 | Permissions model | PARTIAL | (F-06 closed by ADR-0011) (F-19 closed by ADR-0017) |
 | 4 | Data protection & storage | PARTIAL | F-14, F-23, F-31 |
 | 5 | Crypto / Keystore | N/A | no app-managed secrets |
 | 6 | Biometrics | N/A | no biometric-gated secrets |
 | 7 | Attestation | N/A | out of threat model |
 | 8 | Network security | PASS | (pinning intentionally off) |
 | 9 | IPC hardening | PASS (mostly) | F-26 |
-| 10 | Foreground services | PARTIAL | (F-08 closed by ADR-0011) F-17 |
+| 10 | Foreground services | PARTIAL | (F-08 closed by ADR-0011) (F-17 closed by ADR-0017) |
 | 11 | Native mitigations | N/A | no native code |
 | 12 | Packaging/signing/AOT | PARTIAL | F-18, F-21, F-23 |
-| 13 | WebView security | PARTIAL | (F-02/F-04/F-06 closed by ADR-0010/0011) F-10 |
+| 13 | WebView security | PARTIAL | (F-02/F-04/F-06 closed by ADR-0010/0011) (F-10 closed by ADR-0017) |
 | 14 | Privacy & identifiers | PARTIAL | F-13 |
 | 15 | Package visibility | PASS (prod) | F-27 (test only) |
 | 16 | Content/file sharing | N/A | no FileProvider needed |
@@ -540,7 +561,7 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 | 24 | BAL hardening | PASS | no BAL paths |
 | 25 | Background audio | N/A | no background audio |
 | 26 | Form-factor/memory | PASS | (F-01 closed by ADR-0008; no `resizeableActivity`/`screenOrientation` opt-outs to ignore) |
-| 27 | Process boundary | PARTIAL | F-25, F-30 |
+| 27 | Process boundary | PARTIAL | (F-25 closed by ADR-0017) F-30 |
 | 28 | Intent/deep-link | PASS (ADR-0006) | F-30 naming |
 | 29 | Sensitive window (FLAG_SECURE) | N/A / follow-up | see N/A note |
 | 30 | Credential Manager | PARTIAL | F-07, F-15, F-32 |
@@ -585,17 +606,17 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Medium
 
-- [ ] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. Open. ADR-0009 ("Passkey/Push runtime wiring") is the dedicated ADR; not addressed in this batch.
-- [~] **F-10** — `WebViewHardening.applyHardening` ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config. Partially closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) — `WEBVIEW_SAFE_BROWSING` is now honoured via `WebSettingsCompat.setSafeBrowsingEnabled`. `allowThirdPartyCookies` (in `CookiePolicy.applyDefaults`) and `enableDownloads` (no consumer yet) remain.
-- [ ] **F-11** — `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config. Open. Tracked in §Recommended Remediation Order step 5.
+- [ ] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. Open. ADR-0016 ("Passkey/Push/UserData runtime wiring") is the dedicated ADR; not addressed in this batch.
+- [x] **F-10** — `WebViewHardening.applyHardening` ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (safeBrowsing half) and [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md) (allowThirdPartyCookies + enableDownloads halves)**. `WEBVIEW_SAFE_BROWSING` via `WebSettingsCompat.setSafeBrowsingEnabled`; `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` via `CookiePolicy.applyDefaults` (F-11); `WEBVIEW_ENABLE_DOWNLOADS` via a `DownloadListener` registration that re-validates URLs against `OriginAllowlist` before dispatching to `DownloadManager` with `VISIBILITY_VISIBLE`.
+- [x] **F-11** — `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-11 per ADR-0017 — CookiePolicy honours allowThirdPartyCookies config`). `setAcceptThirdPartyCookies(webView, allowThirdParty)` is now wired to the config; the `validateThirdPartyCookiesJustification` rule enforces the ADR-0001 review-process requirement. Unit test in `CookiePolicyTest.kt`.
 - [ ] **F-12** — `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called. Open. Tracked in §Recommended Remediation Order step 6.
 - [x] **F-13** — Full URLs / origins logged via `Log.d` (PII risk). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `safeHost(url)` helper now logs only the host (or scheme); verbose `Log.d` per-pattern spam removed from `OriginAllowlist`; reflection-failure stack-trace logging removed from `ConfigLoader`.
 - [x] **F-14** — No `android:dataExtractionRules` (Android 12+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both the runtime and the generator templates now reference `@xml/data_extraction_rules` for both `dataExtractionRules` and `fullBackupContent`.
 - [x] **F-15** — `androidx.credentials` at `1.6.0-beta02` (beta). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — bumped to `1.6.0` stable.
 - [x] **F-16** — Stale Compose BOM `2024.09.00` / `activity-compose:1.8.2` hardcoded. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — Compose BOM is now catalog-managed (`2026.06.01`); `activity-compose` is `1.13.0` via the catalog; the inline generator template no longer hardcodes coordinates.
-- [ ] **F-17** — `PushNotificationManager` permission callback flow broken. Open. Tracked in §Recommended Remediation Order step 5.
-- [ ] **F-18** — `assetlinks.json` ships with all-zeros placeholder fingerprint. Open. Tracked in §Recommended Remediation Order step 7.
-- [ ] **F-19** — `ConfigValidator` missing wildcard-host, push-requirements, permissions-list, passkey-cert rules. Open. Tracked in §Recommended Remediation Order step 5.
+- [x] **F-17** — `PushNotificationManager` permission callback flow broken. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-17 per ADR-0017 — PushNotificationManager permission callback flow + thread-safe map`). The callback is now stored (not `null`), an injected `ActivityResultLauncher<String>` triggers the system dialog, and the map is a `ConcurrentHashMap` (also closes F-25). Unit test in `PushNotificationManagerPermissionTest.kt`.
+- [ ] **F-18** — `assetlinks.json` ships with all-zeros placeholder fingerprint. Open. Tracked in §Recommended Remediation Order step 7. ADR-0019 (`docs/adr/0019-real-signing-fingerprint-assetlinks-finalization.md`) is the dedicated follow-up; `validatePasskeysCertAvailable` is the validation-time guard added by ADR-0017.
+- [x] **F-19** — `ConfigValidator` missing wildcard-host, push-requirements, permissions-list, passkey-cert rules. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-19 per ADR-0017 — four new ConfigValidator rules`). Five new rules: `validateWildcardOrigins`, `validatePermissionsList`, `validatePushRequirements`, `validatePasskeysCertAvailable`, plus `validateThirdPartyCookiesJustification` and `validateDownloadJustification` (justifications). Unit tests in `ConfigValidatorTest.kt`.
 - [x] **F-20** — Deprecated `onBackPressed`; no Predictive Back dispatch. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `MainActivity` migrated to `OnBackPressedDispatcher` + `OnBackPressedCallback`.
 - [ ] **F-21** — No `baseline-profile.txt`; no guaranteed AOT path. Open. Tracked in §Recommended Remediation Order step 6.
 - [ ] **F-22** — No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`). Open. Tracked in §Recommended Remediation Order step 6.
@@ -604,10 +625,10 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 - [x] **F-23** — `android:fullBackupContent="false"` is invalid (expects resource ref). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both the runtime and the generator now use `android:fullBackupContent="@xml/data_extraction_rules"`.
 - [~] **F-24** — `ConfigLoader` reflection with `isAccessible=true` on generated `AppConfig` (fragile). Partially mitigated by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (the constructor failure now degrades to empty lists instead of throwing); a proper refactor (inject a `ConfigSource` interface) is filed as a follow-up in ADR-0010 §"Follow-up work" (required to fix the unit-test JVM attach issue).
-- [ ] **F-25** — `permissionCallbacks` mutable map not thread-safe. Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-25** — `permissionCallbacks` mutable map not thread-safe. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** as a side-effect of the F-17 fix — the map is now `java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()` with a non-nullable value type.
 - [x] **F-26** — `handleExternalScheme` uses implicit intent (acceptable for mailto/tel, but unguarded on 14+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `queryIntentActivities` precheck + separate `ActivityNotFoundException` / `SecurityException` catch; manifest also gets a `<queries>` block for the three schemes.
 - [ ] **F-27** — `androidTest` manifest declares `QUERY_ALL_PACKAGES`/`DUMP` (test-only, acceptable). Open. Tracked in §Recommended Remediation Order step 8.
-- [ ] **F-28** — Wildcard host validation absent; wildcard origins rejected by regex. Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-28** — Wildcard host validation absent; wildcard origins rejected by regex. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** as a side-effect of `validateWildcardOrigins` — the `HTTPS_ORIGIN_REGEX` now accepts the `*.prefix` host form, and the runtime `OriginAllowlist.matchesHostname` `startsWith("*.")` branch is reachable via a validated config. The `WildcardMatching` test class in `OriginAllowlistTest.kt` exercises the now-fully-functional path.
 - [ ] **F-29** — No `StrictMode` (`detectActivityStarts`/`detectNonSdkApiUsage`) in CI/emulator runs. Open. Tracked in §Recommended Remediation Order step 8.
 - [ ] **F-30** — `handleIntent(intent)` ignores its `Intent` argument. Open. Tracked in §Recommended Remediation Order step 8.
 - [ ] **F-31** — `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op. Open. Tracked in §Recommended Remediation Order step 8.
@@ -615,15 +636,16 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Status Summary
 
-| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Still open |
-|---|---:|---:|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 |
-| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
-| **Total** | **33** | **12** | **3** | **1** | **1** | **19** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Closed by ADR-0017 | Still open |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 |
+| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 4 (F-10, F-11, F-17, F-19) | 5 (F-09, F-12, F-18, F-21, F-22) |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 2 (F-25, F-28) | 5 (F-24, F-27, F-29, F-30, F-31) |
+| **Total** | **33** | **12** | **3** | **1** | **1** | **6** | **10** |
 
 Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
 Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
 Closed in ADR-0015: 1 finding (F-33).
-Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015): 17 / 33 closed.
+Closed in ADR-0017: 6 findings (F-10, F-11, F-17, F-19, F-25, F-28).
+Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0017): 23 / 33 closed.

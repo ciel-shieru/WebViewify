@@ -144,16 +144,30 @@ The ADR requires no Set-Cookie rewriting. The implementation adds:
 
 **File**: `code/app/src/main/java/app/webview/cookie/CookiePolicy.kt`
 
+> **Update (2026-07-28, ADR-0017):** `setAcceptThirdPartyCookies` is no longer
+> hardcoded to `false`. The flag now reads `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES`
+> from the generated `AppConfig` (audit F-11). When the config enables
+> third-party cookies, the generator requires a non-trivial
+> `allowThirdPartyCookiesJustification` string per ADR-0001's review-process
+> requirement. The default `false` posture is preserved for all 10 shipping
+> configs. The flow is:
+>
+> - **Generation** (`plugin/.../AppGenerator.kt`): the `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` and `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES_JUSTIFICATION` values are emitted into the generated `AppConfig` (`code/app/src/main/java/app/webview/config/AppConfig.kt`).
+> - **Validation** (`plugin/.../ConfigValidator.kt`): `validateThirdPartyCookiesJustification` enforces the non-empty, non-sentinel justification.
+> - **Runtime** (`code/app/src/main/java/app/webview/cookie/CookiePolicy.kt`): `applyDefaults()` reads the config and passes it to `setAcceptThirdPartyCookies`.
+
 ## Implementation Deviations and Security Gaps
 
-### 1. Missing Config Validation Rules
+### 1. Missing Config Validation Rules (F-19, F-28)
 
 | ADR Requirement | Implementation Status |
 |---|---|
-| Reject broad wildcard hosts by default, allow only subdomains of already allowed origin (up to 1 level) | **NOT IMPLEMENTED** - `ConfigValidator.kt` has no wildcard host validation |
-| Dangerous permissions must be disabled unless explicitly enabled | **PARTIALLY IMPLEMENTED** - `mapPermissions()` in `ManifestGenerator.kt` allows any permission through |
-| `pushNotifications.enabled` requires `notifications` permission, supported provider, registration endpoint, and E2E tests | **NOT IMPLEMENTED** - No validation that push requires notifications permission |
-| Passkeys cannot be enabled unless signing certificate fingerprints are available | **NOT IMPLEMENTED** - `validatePasskeysEnabled` only checks for `relyingPartyId`, not certificate availability |
+| Reject broad wildcard hosts by default, allow only subdomains of already allowed origin (up to 1 level) | **IMPLEMENTED (ADR-0017)** - `validateWildcardOrigins` in `ConfigValidator.kt` allows `*.exact-host` only when the parent is in `allowedOrigins`; bare `*`/`*.*`/nested wildcards rejected. `HTTPS_ORIGIN_REGEX` updated to accept the `*.prefix` host form. |
+| Dangerous permissions must be disabled unless explicitly enabled | **IMPLEMENTED (ADR-0017)** - `validatePermissionsList` in `ConfigValidator.kt` restricts `permissions` entries to the `ManifestGenerator.mapPermissions` shorthand set + literal `android.permission.*`. Typos like `camra` rejected with an actionable error. |
+| `pushNotifications.enabled` requires `notifications` permission, supported provider, registration endpoint, and E2E tests | **IMPLEMENTED (ADR-0017)** - `validatePushRequirements` in `ConfigValidator.kt` enforces all four. GMS-only `nativeProvider` values rejected to prevent re-introduction of the F-07/F-32 GMS catalog. |
+| Passkeys cannot be enabled unless signing certificate fingerprints are available | **IMPLEMENTED (ADR-0017)** - `validatePasskeysCertAvailable` in `ConfigValidator.kt` fires on release builds (`KEYSTORE_PATH` set or project keystore present) and fails the validation with a reference to ADR-0019. Debug-build context is a no-op. |
+| `webView.allowThirdPartyCookies: true` requires a justification string | **IMPLEMENTED (ADR-0017)** - `validateThirdPartyCookiesJustification` enforces length ≥ 10 and rejects sentinel values. |
+| `webView.enableDownloads: true` requires a justification string | **IMPLEMENTED (ADR-0017)** - `validateDownloadJustification` mirrors the cookie justification rule. |
 
 ### 2. File Chooser Always Denied (Security Gap)
 
@@ -187,13 +201,20 @@ The implementation's `isIntentScheme()` always returns `true` (blocks), but ther
 
 **File**: `code/app/src/main/java/app/webview/security/HardenedWebViewClient.kt` (lines 187-189)
 
-### 6. Incomplete Push Notification Flow
+### 6. Incomplete Push Notification Flow (F-17)
 
 The ADR requires: "Request `POST_NOTIFICATIONS` only as the Android-level permission needed for WebView-rendered web notifications."
 
-The implementation's `PushNotificationManager.requestNotificationPermission()` checks for the permission but does not actually trigger a runtime permission dialog; it just returns `false`.
-
-**File**: `code/app/src/main/java/app/webview/push/PushNotificationManager.kt` (lines 113-117)
+> **Update (2026-07-28, ADR-0017):** `PushNotificationManager.requestNotificationPermission(origin, onResult)` now:
+> - Stores the actual callback in a `ConcurrentHashMap` (not `null` — pre-fix stored `null`, so `?.invoke(granted)` was a no-op).
+> - Accepts an injected `ActivityResultLauncher<String>` via the constructor (from `MainActivity.registerForActivityResult`).
+> - Uses `ActivityResultContracts.RequestPermission` to trigger the system dialog (replacing the deprecated `ActivityCompat.requestPermissions` path).
+>
+> `onRequestPermissionsResult(origin, granted)` now invokes the stored callback with the actual grant result. The map is non-nullable and thread-safe (also closes F-25).
+>
+> **File**: `code/app/src/main/java/app/webview/push/PushNotificationManager.kt`
+>
+> The runtime wire-up (instantiation in `MainActivity`, registering the launcher) is ADR-0016's job. ADR-0017's F-17 fix is the prerequisite that makes ADR-0016's wire-up functional.
 
 ### 7. Dead Code: `setDataDirectorySuffix()` and `disableWebView()`
 
@@ -225,27 +246,38 @@ The ADR requires: "No `addJavascriptInterface`" and "No `WebMessagePort`, `postW
 
 The codebase does not contain any JS bridge code, but there is no lint rule or runtime check to verify this. Safe by code inspection only.
 
+### 11. WebView Hardening: `enableDownloads` ignored (F-10)
+
+> **Update (2026-07-28, ADR-0017):** `WebViewHardening.applyHardening` now registers a `DownloadListener` iff `WEBVIEW_ENABLE_DOWNLOADS=true`. The listener body re-validates the download URL against `OriginAllowlist` (defence in depth — the request already passed `shouldInterceptRequest`'s origin check, but the download MIME-sniffing path can diverge) and dispatches to `DownloadManager` with `VISIBILITY_VISIBLE` (user sees the download in the system notification shade, not `VISIBILITY_HIDDEN`). When `WEBVIEW_ENABLE_DOWNLOADS=false` (default and the posture for all 10 shipping configs), no listener is registered, so any download attempt is silently blocked.
+>
+> The opt-in `enableDownloads: true` posture requires a non-trivial `enableDownloadsJustification` string (enforced by `validateDownloadJustification`).
+>
+> **File**: `code/app/src/main/java/app/webview/WebViewHardening.kt`
+
 ## Summary
 
 | Category | Count | Severity |
 |---|---|---|
-| Missing ADR validations (wildcard hosts, push permissions, passkey certs) | 4 | Medium |
+| Missing ADR validations (wildcard hosts, push permissions, passkey certs, third-party cookie/download justification) | 0 (4 closed by ADR-0017) | Medium → closed |
 | Security gaps (file chooser always denied, no iframe detection, scheme mismatch) | 3 | High |
 | Dead code (setDataDirectorySuffix, disableWebView) | 2 | Low |
 | Logging sensitive data | 1 | Medium |
 | Missing intent:// config flag | 1 | Low |
-| Incomplete push notification flow | 1 | Medium |
+| Incomplete push notification flow | 0 (closed by ADR-0017 F-17) | Medium → closed |
 | No automated JS bridge verification | 1 | Low |
 | HTTP error handling gap | 1 | Low |
 | Placeholder fingerprint in assetlinks | 1 | Medium |
+| `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` never called | 1 | Medium |
+| `WEBVIEW_ENABLE_DOWNLOADS` config not honoured (downloads silently blocked) | 0 (closed by ADR-0017 F-10) | Medium → closed |
+| `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` config not honoured (hardcoded off) | 0 (closed by ADR-0017 F-11) | Medium → closed |
+| `permissionCallbacks` non-thread-safe | 0 (closed by ADR-0017 F-25) | Low → closed |
 
-The implementation is largely aligned with ADR-0001 requirements. The most significant concerns are:
-
-1. **File chooser always denied** despite the `enableDownloads` config option
-2. **Missing validation** for wildcard hosts and push notification permission requirements
-3. **Hardcoded placeholder fingerprint** in assetlinks generation
-4. **No iframe/popups detection** for permission requests
-5. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
+The implementation is largely aligned with ADR-0001 requirements. ADR-0017 closed the four step-5 config-honouring findings (F-10, F-11, F-17, F-19) plus F-25 and F-28 as side effects. The most significant remaining concerns are:
+1. **File chooser always denied** despite the `enableDownloads` config option (separate from the download listener wired in ADR-0017)
+2. **Hardcoded placeholder fingerprint** in assetlinks generation (ADR-0019)
+3. **No iframe/popups detection** for permission requests
+4. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
+5. **Dead code**: `applyDebugSettings`, `setDataDirectorySuffix`, `disableWebView` never called from `MainActivity`
 
 ## References
 
