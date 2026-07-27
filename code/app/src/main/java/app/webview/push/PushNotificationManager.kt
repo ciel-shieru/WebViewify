@@ -6,16 +6,19 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import android.webkit.WebView
+import androidx.activity.result.ActivityResultLauncher
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigString
 import app.webview.config.getFromAppConfigStringNullable
+import java.util.concurrent.ConcurrentHashMap
 
 class PushNotificationManager(
     private val context: Context,
-    private val webView: WebView
+    private val webView: WebView,
+    private val permissionLauncher: ActivityResultLauncher<String>? = null
 ) {
 
     companion object {
@@ -93,33 +96,59 @@ class PushNotificationManager(
         return isEnabled && provider != "none" && endpoint != null
     }
 
-    fun registerNotificationPermissionRequest(
-        origin: String,
-        callback: (Boolean) -> Unit
-    ) {
-        if (!isEnabled) { callback(false); return }
-        if (!isAllowedPushOrigin(origin)) { callback(false); return }
+    /**
+     * F-17 per ADR-0017: requests the POST_NOTIFICATIONS runtime permission via
+     * the injected ActivityResultLauncher and stores the callback so the result
+     * can be routed back to the caller.
+     *
+     * Pre-ADR-0017, the callback was stored as `null` and `?.invoke(granted)`
+     * was a no-op, so the grant path was dead. The map is now a
+     * ConcurrentHashMap (also closes F-25).
+     */
+    fun requestNotificationPermission(origin: String, onResult: (Boolean) -> Unit): Boolean {
+        if (!isEnabled) { onResult(false); return false }
+        if (!isAllowedPushOrigin(origin)) { onResult(false); return false }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-            ) { callback(true); return }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            onResult(true)
+            return true
         }
 
-        callback(requestNotificationPermission(origin))
+        if (ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            onResult(true)
+            return true
+        }
+
+        // Store the actual callback (F-17 fix), not `null`.
+        permissionCallbacks[origin] = onResult
+        val launcher = permissionLauncher
+        if (launcher == null) {
+            Log.w(TAG, "No permission launcher available; cannot request POST_NOTIFICATIONS")
+            onResult(false)
+            return false
+        }
+        return try {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to launch permission request", e)
+            permissionCallbacks.remove(origin)
+            onResult(false)
+            false
+        }
     }
 
-    private fun requestNotificationPermission(origin: String): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        permissionCallbacks[origin] = null
-        return false
-    }
-
-    fun onRequestPermissionsResult(origin: String, granted: Boolean): ((Boolean) -> Unit)? {
+    /**
+     * F-17 per ADR-0017: invoked by MainActivity's permission launcher callback
+     * with the actual grant result. The callback stored at request time is
+     * invoked and removed from the map.
+     */
+    fun onRequestPermissionsResult(origin: String, granted: Boolean) {
         permissionCallbacks.remove(origin)?.invoke(granted)
-        return null
     }
 
     fun isAllowedPushOrigin(origin: String): Boolean {
@@ -138,7 +167,8 @@ class PushNotificationManager(
         }
     }
 
-    private val permissionCallbacks = mutableMapOf<String, ((Boolean) -> Unit)?>()
+    // ConcurrentHashMap (F-25) + non-nullable value type (F-17).
+    private val permissionCallbacks = ConcurrentHashMap<String, (Boolean) -> Unit>()
 }
 
 data class WebPushCapabilities(
