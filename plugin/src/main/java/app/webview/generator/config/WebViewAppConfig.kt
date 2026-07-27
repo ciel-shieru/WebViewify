@@ -24,7 +24,11 @@ data class WebViewConfig(
     val safeBrowsing: Boolean = true,
     val allowThirdPartyCookies: Boolean = false,
     val mediaPlaybackRequiresUserGesture: Boolean = true,
-    val zoom: Boolean = true
+    val zoom: Boolean = true,
+    // F-11 per ADR-0017: justification required when allowThirdPartyCookies is true.
+    val allowThirdPartyCookiesJustification: String? = null,
+    // F-10 per ADR-0017: justification required when enableDownloads is true.
+    val enableDownloadsJustification: String? = null
 )
 
 data class PushNotificationsConfig(

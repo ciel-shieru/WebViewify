@@ -256,6 +256,14 @@ tasks.withType<Test> {
             else -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
         }
 
+        // F-11 / F-10 per ADR-0017: emit justification fields for audit-trail
+        // visibility in release builds (logged once at onWebViewReady, then
+        // never — per F-13's log-PII-free posture).
+        val allowThirdPartyJustExpr = config.webView.allowThirdPartyCookiesJustification
+            ?.let { "\"${escapeKotlin(it)}\"" } ?: "null"
+        val enableDownloadsJustExpr = config.webView.enableDownloadsJustification
+            ?.let { "\"${escapeKotlin(it)}\"" } ?: "null"
+
         val content = """package app.webview.config
 
 object AppConfig {
@@ -281,6 +289,8 @@ object AppConfig {
     val WEBVIEW_ALLOW_THIRD_PARTY_COOKIES = ${config.webView.allowThirdPartyCookies}
     val WEBVIEW_MEDIA_PLAYBACK_REQUIRES_USER_GESTURE = ${config.webView.mediaPlaybackRequiresUserGesture}
     val WEBVIEW_ZOOM_ENABLED = ${config.webView.zoom}
+    val WEBVIEW_ALLOW_THIRD_PARTY_COOKIES_JUSTIFICATION: String? = $allowThirdPartyJustExpr
+    val WEBVIEW_ENABLE_DOWNLOADS_JUSTIFICATION: String? = $enableDownloadsJustExpr
 
     val PUSH_NOTIFICATIONS_ENABLED = ${config.pushNotifications.enabled}
     val PUSH_NOTIFICATIONS_MODE = "${escapeKotlin(config.pushNotifications.mode)}"

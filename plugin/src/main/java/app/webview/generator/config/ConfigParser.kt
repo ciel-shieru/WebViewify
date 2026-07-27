@@ -101,7 +101,9 @@ object ConfigParser {
             safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: true,
             allowThirdPartyCookies = castBoolOrNull(map["allowThirdPartyCookies"]) ?: false,
             mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true,
-            zoom = castBoolOrNull(map["zoom"]) ?: true
+            zoom = castBoolOrNull(map["zoom"]) ?: true,
+            allowThirdPartyCookiesJustification = castStringOrNull(map["allowThirdPartyCookiesJustification"]),
+            enableDownloadsJustification = castStringOrNull(map["enableDownloadsJustification"])
         )
     }
 
