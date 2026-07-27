@@ -170,8 +170,12 @@ open class OriginAllowlist internal constructor(context: Context) {
         val normalizedPattern = pattern.trim().lowercase()
         val patternHost = extractHost(normalizedPattern) ?: normalizedPattern
 
-        return if (normalizedPattern.startsWith("*.")) {
-            val wildcardDomain = normalizedPattern.substring(2)
+        // F-28 per ADR-0017: check the *host portion* for the `*.` prefix,
+        // not the full pattern. AppGenerator emits the full origin form
+        // `https://*.example.com`, so `patternHost` is `*.example.com` and
+        // the wildcard branch is reachable via a validated config.
+        return if (patternHost.startsWith("*.")) {
+            val wildcardDomain = patternHost.substring(2)
             val wildcardHost = extractHost(wildcardDomain) ?: wildcardDomain
             host.endsWith(".$wildcardHost")
         } else {

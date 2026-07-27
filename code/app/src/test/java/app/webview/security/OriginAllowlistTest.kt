@@ -146,6 +146,29 @@ class OriginAllowlistTest {
             val allowlist = buildAllowlist(origins = listOf("*.EXAMPLE.COM"))
             assertTrue(allowlist.isAllowedOrigin("https://sub.example.com/"))
         }
+
+        // F-28 per ADR-0017: the AppGenerator emits the full origin form
+        // `https://*.example.com` (not the bare `*.example.com` host form).
+        // The runtime must match this. Pre-ADR-0017 the `startsWith("*.")`
+        // check used the full pattern, so the AppGenerator-emitted form was
+        // rejected at runtime even when the validator accepted it.
+        @Test
+        fun `wildcard full origin form https star example com matches sub example com`() {
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://sub.example.com/"))
+        }
+
+        @Test
+        fun `wildcard full origin form matches deep sub example com`() {
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://deep.sub.example.com/"))
+        }
+
+        @Test
+        fun `wildcard full origin form does NOT match exact example com`() {
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
+            assertFalse(allowlist.isAllowedOrigin("https://example.com/"))
+        }
     }
 
     @Nested
@@ -263,9 +286,13 @@ class OriginAllowlistTest {
         }
 
         @Test
-        fun `full URL wildcard pattern matches subdomain`() {
+        fun `full URL wildcard pattern does not match subdomain`() {
+            // F-28 per ADR-0017: the pattern `*.https://host` is malformed
+            // (it nests `*.` into the scheme), and ConfigValidator rejects
+            // it at build time. The runtime falls back to exact-host matching,
+            // which does not match the subdomain.
             val allowlist = buildAllowlist(origins = listOf("*.https://login.microsoftonline.com"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
+            assertFalse(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
@@ -282,6 +309,10 @@ class OriginAllowlistTest {
 
         @Test
         fun `wildcard full URL pattern does not match different domain`() {
+            // F-28 per ADR-0017: same as above — the malformed pattern
+            // `*.https://host` is rejected at validation time, and at runtime
+            // falls back to exact-host matching, which does not match a
+            // different domain.
             val allowlist = buildAllowlist(origins = listOf("*.https://example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://different.com/"))
         }
