@@ -207,12 +207,16 @@ fun WebViewComposeContent(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        this.webViewClient = webViewClient
+                        this.webChromeClient = webChromeClient
                         webViewClient.setWebView(this)
                         webChromeClient.onWebViewAttached(this)
                         onWebViewReady(this)
                     }
                 },
                 update = { webView ->
+                    webView.webViewClient = webViewClient
+                    webView.webChromeClient = webChromeClient
                     webViewClient.setWebView(webView)
                     webChromeClient.onWebViewAttached(webView)
                 }
