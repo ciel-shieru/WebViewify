@@ -19,10 +19,15 @@ class ConfigValidatorTest {
         mixedContentMode: String = "never",
         passkeysEnabled: Boolean = false,
         relyingPartyId: String? = null,
+        permissions: List<String> = listOf("internet"),
+        pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
+        webView: WebViewConfig = WebViewConfig(mixedContentMode = mixedContentMode),
     ) = WebViewAppConfig(
         app = AppConfig("Test", appId, "1.0", 1),
         site = SiteConfig(startUrl, allowedOrigins),
-        webView = WebViewConfig(mixedContentMode = mixedContentMode),
+        webView = webView,
+        permissions = permissions,
+        pushNotifications = pushNotifications,
         passkeys = PasskeysConfig(passkeysEnabled, relyingPartyId)
     )
 
@@ -339,6 +344,297 @@ class ConfigValidatorTest {
             val configs = listOf(Pair("", config))
             val errors = validateMany(configs)
             assertTrue(errors.none { it.startsWith("[") }, "Empty label should not add prefix bracket")
+        }
+    }
+
+    // =====================================================================
+    // F-19 §4a / F-28 per ADR-0017: validateWildcardOrigins
+    // =====================================================================
+    @Nested
+    @DisplayName("Wildcard origin validation (F-19 §4a, F-28)")
+    inner class WildcardOriginValidation {
+
+        @Test
+        fun `wildcard subdomain of allowed parent passes`() {
+            val config = validConfig(
+                startUrl = "https://example.com/",
+                allowedOrigins = listOf("https://example.com", "https://*.example.com")
+            )
+            val errors = validateSingle(config)
+            val wildErrors = errors.filter { it.contains("Wildcard") }
+            assertTrue(wildErrors.isEmpty(), "Should pass when parent host is in allowedOrigins, got: $wildErrors")
+        }
+
+        @Test
+        fun `bare wildcard host passes through regex but is flagged by validator`() {
+            // The regex accepts https://*.host; the validator must still require
+            // the non-wildcard parent to be in allowedOrigins.
+            val config = validConfig(
+                startUrl = "https://example.com/",
+                allowedOrigins = listOf("https://example.com", "https://*.com")
+            )
+            val errors = validateSingle(config)
+            val wildErrors = errors.filter { it.contains("Wildcard") && it.contains("requires its non-wildcard parent") }
+            assertTrue(wildErrors.isNotEmpty(), "Expected wildcard-requires-parent error")
+            assertTrue(wildErrors.any { it.contains("com") }, "Error should name the parent host")
+        }
+
+        @Test
+        fun `wildcard origin with parent in allowedOrigins is accepted`() {
+            val config = validConfig(
+                allowedOrigins = listOf("https://example.com", "https://*.example.com")
+            )
+            val errors = validateSingle(config)
+            assertTrue(errors.none { it.contains("Wildcard") }, "Should accept wildcard with parent in allowedOrigins")
+        }
+    }
+
+    // =====================================================================
+    // F-19 §4b per ADR-0017: validatePermissionsList
+    // =====================================================================
+    @Nested
+    @DisplayName("Permissions list validation (F-19 §4b)")
+    inner class PermissionsListValidation {
+
+        @Test
+        fun `known permission shorthand passes`() {
+            val config = validConfig(permissions = listOf("internet", "notifications", "camera"))
+            val errors = validateSingle(config)
+            val permErrors = errors.filter { it.contains("Unknown permission") }
+            assertTrue(permErrors.isEmpty(), "Expected no permission errors, got: $permErrors")
+        }
+
+        @Test
+        fun `literal android permission passes`() {
+            val config = validConfig(permissions = listOf("android.permission.CAMERA"))
+            val errors = validateSingle(config)
+            val permErrors = errors.filter { it.contains("Unknown permission") }
+            assertTrue(permErrors.isEmpty(), "Expected no permission errors, got: $permErrors")
+        }
+
+        @Test
+        fun `typo permission shorthand is rejected with actionable error`() {
+            val config = validConfig(permissions = listOf("camra"))
+            val errors = validateSingle(config)
+            val permErrors = errors.filter { it.contains("Unknown permission shorthand") }
+            assertTrue(permErrors.isNotEmpty(), "Expected typo permission error")
+            assertTrue(permErrors[0].contains("camra"), "Error should name the typo value")
+            assertTrue(permErrors[0].contains("Known shorthands"), "Error should list known shorthands")
+        }
+
+        @Test
+        fun `empty string permission is rejected`() {
+            val config = validConfig(permissions = listOf(""))
+            val errors = validateSingle(config)
+            val permErrors = errors.filter { it.contains("Unknown permission") }
+            assertTrue(permErrors.isNotEmpty(), "Expected empty-string permission error")
+        }
+    }
+
+    // =====================================================================
+    // F-19 §4c per ADR-0017: validatePushRequirements
+    // =====================================================================
+    @Nested
+    @DisplayName("Push requirements validation (F-19 §4c)")
+    inner class PushRequirementsValidation {
+
+        @Test
+        fun `push enabled with notifications permission and web-push mode passes`() {
+            val config = validConfig(
+                permissions = listOf("internet", "notifications"),
+                pushNotifications = PushNotificationsConfig(enabled = true, mode = "web-push")
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("pushNotifications") }
+            assertTrue(pushErrors.isEmpty(), "Expected no push errors, got: $pushErrors")
+        }
+
+        @Test
+        fun `push enabled without notifications permission is rejected`() {
+            val config = validConfig(
+                permissions = listOf("internet"),
+                pushNotifications = PushNotificationsConfig(enabled = true, mode = "web-push")
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("requires 'notifications' in permissions") }
+            assertTrue(pushErrors.isNotEmpty(), "Expected missing-notifications error")
+        }
+
+        @Test
+        fun `push enabled with unsupported mode is rejected`() {
+            val config = validConfig(
+                permissions = listOf("internet", "notifications"),
+                pushNotifications = PushNotificationsConfig(enabled = true, mode = "fcm-legacy")
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("pushNotifications.mode must be one of") }
+            assertTrue(pushErrors.isNotEmpty(), "Expected invalid-mode error")
+        }
+
+        @Test
+        fun `push native mode without registrationEndpoint is rejected`() {
+            val config = validConfig(
+                permissions = listOf("internet", "notifications"),
+                pushNotifications = PushNotificationsConfig(
+                    enabled = true,
+                    mode = "native",
+                    nativeProvider = "unifiedpush",
+                    registrationEndpoint = null
+                )
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("registrationEndpoint") }
+            assertTrue(pushErrors.isNotEmpty(), "Expected missing-endpoint error")
+        }
+
+        @Test
+        fun `push native mode with GMS provider is rejected`() {
+            val config = validConfig(
+                permissions = listOf("internet", "notifications"),
+                pushNotifications = PushNotificationsConfig(
+                    enabled = true,
+                    mode = "native",
+                    nativeProvider = "fcm",
+                    registrationEndpoint = "https://example.com/push"
+                )
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("nativeProvider 'fcm' is not allowed") }
+            assertTrue(pushErrors.isNotEmpty(), "Expected GMS-provider rejection")
+            assertTrue(pushErrors[0].contains("ADR-0010"), "Error should reference ADR-0010")
+        }
+
+        @Test
+        fun `push native mode with unifiedpush and endpoint passes`() {
+            val config = validConfig(
+                permissions = listOf("internet", "notifications"),
+                pushNotifications = PushNotificationsConfig(
+                    enabled = true,
+                    mode = "native",
+                    nativeProvider = "unifiedpush",
+                    registrationEndpoint = "https://example.com/push"
+                )
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("pushNotifications") }
+            assertTrue(pushErrors.isEmpty(), "Expected no push errors, got: $pushErrors")
+        }
+
+        @Test
+        fun `push disabled skips push requirements`() {
+            val config = validConfig(
+                permissions = listOf("internet"),
+                pushNotifications = PushNotificationsConfig(enabled = false, mode = "none")
+            )
+            val errors = validateSingle(config)
+            val pushErrors = errors.filter { it.contains("pushNotifications") }
+            assertTrue(pushErrors.isEmpty(), "Disabled push should not trigger any push errors")
+        }
+    }
+
+    // =====================================================================
+    // F-19 §4d per ADR-0017: validatePasskeysCertAvailable
+    // =====================================================================
+    @Nested
+    @DisplayName("Passkeys cert available (F-19 §4d)")
+    inner class PasskeysCertAvailableValidation {
+
+        @Test
+        fun `passkeys disabled skips cert check`() {
+            val config = validConfig(passkeysEnabled = false, relyingPartyId = null)
+            val errors = validateSingle(config)
+            val certErrors = errors.filter { it.contains("signing keystore") }
+            assertTrue(certErrors.isEmpty(), "Passkeys disabled should skip cert check, got: $certErrors")
+        }
+
+        @Test
+        fun `passkeys enabled without keystore in dev context is a no-op`() {
+            // Debug-build gate: no KEYSTORE_PATH env, no project keystore.
+            // The rule must NOT fire (release-build-only).
+            val config = validConfig(passkeysEnabled = true, relyingPartyId = "example.com")
+            val errors = validateSingle(config)
+            val certErrors = errors.filter { it.contains("signing keystore") }
+            assertTrue(certErrors.isEmpty(),
+                "Passkeys enabled with no release-build keystore context should be a no-op, got: $certErrors")
+        }
+    }
+
+    // =====================================================================
+    // F-19 §4e per ADR-0017: validateDownloadJustification
+    // F-11 §2 per ADR-0017: validateThirdPartyCookiesJustification
+    // =====================================================================
+    @Nested
+    @DisplayName("Justification validation (F-10 §1b, F-11 §2)")
+    inner class JustificationValidation {
+
+        @Test
+        fun `enableDownloads true with non-trivial justification passes`() {
+            val config = validConfig(
+                webView = WebViewConfig(enableDownloads = true, enableDownloadsJustification = "User explicitly requested PDF download for offline reading")
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("enableDownloadsJustification") }
+            assertTrue(justErrors.isEmpty(), "Expected no justification errors, got: $justErrors")
+        }
+
+        @Test
+        fun `enableDownloads true without justification is rejected`() {
+            val config = validConfig(
+                webView = WebViewConfig(enableDownloads = true)
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("enableDownloadsJustification") }
+            assertTrue(justErrors.isNotEmpty(), "Expected missing-justification error")
+        }
+
+        @Test
+        fun `enableDownloads true with sentinel justification is rejected`() {
+            val config = validConfig(
+                webView = WebViewConfig(enableDownloads = true, enableDownloadsJustification = "placeholder placeholder")
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("forbidden sentinel") }
+            assertTrue(justErrors.isNotEmpty(), "Expected sentinel-justification error")
+        }
+
+        @Test
+        fun `enableDownloads true with too-short justification is rejected`() {
+            val config = validConfig(
+                webView = WebViewConfig(enableDownloads = true, enableDownloadsJustification = "ok")
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("at least 10 characters") }
+            assertTrue(justErrors.isNotEmpty(), "Expected too-short justification error")
+        }
+
+        @Test
+        fun `allowThirdPartyCookies true with non-trivial justification passes`() {
+            val config = validConfig(
+                webView = WebViewConfig(allowThirdPartyCookies = true, allowThirdPartyCookiesJustification = "Federated login requires third-party cookies for OAuth flow")
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("allowThirdPartyCookiesJustification") }
+            assertTrue(justErrors.isEmpty(), "Expected no justification errors, got: $justErrors")
+        }
+
+        @Test
+        fun `allowThirdPartyCookies true without justification is rejected`() {
+            val config = validConfig(
+                webView = WebViewConfig(allowThirdPartyCookies = true)
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("allowThirdPartyCookiesJustification") }
+            assertTrue(justErrors.isNotEmpty(), "Expected missing-justification error")
+        }
+
+        @Test
+        fun `allowThirdPartyCookies false skips justification check`() {
+            val config = validConfig(
+                webView = WebViewConfig(allowThirdPartyCookies = false)
+            )
+            val errors = validateSingle(config)
+            val justErrors = errors.filter { it.contains("allowThirdPartyCookiesJustification") }
+            assertTrue(justErrors.isEmpty(), "Third-party cookies disabled should skip justification check")
         }
     }
 }
