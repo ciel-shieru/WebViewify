@@ -295,9 +295,10 @@ chrome (URL bar, tabs) were added.
   manifest attribute replaces the version-dependent `adjustUnspecified`
   default. API 26 (minSdk) through API 37 (targetSdk) now behave identically.
 
-- **Proper Compose inset chain.** `consumeWindowInsets` + `windowInsetsPadding`
-  follows the Compose inset propagation model. System bar insets are drained
-  at the outer Box, preventing compound padding in future UI additions.
+- **Proper Compose inset chain.** `windowInsetsPadding(systemBars)` on the
+  outer Box both applies system bar padding and consumes the insets for
+  descendants (per `InsetsPaddingModifierNode.calculateInsets`), preventing
+  compound padding in future UI additions.
 
 - **Themed SnackbarHost.** The `MaterialTheme` wrapper ensures snackbar
   colors and typography match the system theme, removing the un-themed render
