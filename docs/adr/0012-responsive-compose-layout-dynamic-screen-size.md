@@ -160,10 +160,10 @@ keyboard behind the app, rendering text-entry fields unusable.
 
 Restructure the `WebViewComposeContent` composable to:
 
-- **Outer Box** — apply `consumeWindowInsets(WindowInsets.systemBars)` +
-  `windowInsetsPadding(WindowInsets.systemBars)`. The `consumeWindowInsets`
-  prevents system bar insets from cascading into child views (avoids
-  double-padding).
+- **Outer Box** — apply `windowInsetsPadding(WindowInsets.systemBars)`.
+  This modifier both applies system bar padding to the Box's content area
+  and consumes the insets for descendant layouts (per `InsetsPaddingModifierNode.calculateInsets`),
+  preventing double-padding automatically.
 
 - **Inner Box** — apply `windowInsetsPadding(WindowInsets.ime)`. When the
   IME appears, this adds bottom padding equal to the keyboard height, pushing
@@ -175,15 +175,19 @@ Restructure the `WebViewComposeContent` composable to:
   `windowInsetsPadding(WindowInsets.ime)` so the snackbar renders above the
   keyboard.
 
-#### Why `consumeWindowInsets` matters
+#### Why `consumeWindowInsets` is NOT used here
 
-Without it, the outer Box applies `systemBars` padding and passes the same
-inset state down to children. If any child also queries `systemBars` (or if
-future UI elements add `windowInsetsPadding(systemBars)`), the padding
-compounds. `consumeWindowInsets` drains the system bar insets after the outer
-Box applies them, so only the inner Box's `WindowInsets.ime` query survives.
-This follows the AGENTS.md guidance from commit `6002864`
-(*"Breaking the inset chain will cause keyboard overlap"*).
+   `windowInsetsPadding(systemBars)` already consumes the system bar insets for
+   descendant layouts via `InsetsPaddingModifierNode.calculateInsets(ancestorConsumedInsets)`
+   which returns `ancestorConsumedInsets.union(insets)`. A separate
+   `consumeWindowInsets(systemBars)` on the same modifier chain would be
+   redundant, and placing it BEFORE `windowInsetsPadding` would cause the
+   padding to evaluate to zero because both share the same
+   `ancestorConsumedInsets`. The Compose source confirms that
+   `InsetsPaddingModifierNode` is a subclass of `InsetsConsumingModifierNode`
+   and records `consumedInsets` for children. Explicit `consumeWindowInsets`
+   is only needed when using `WindowInsets.asPaddingValues()` manually as a
+   workaround.
 
 ### 3. Wrap `SnackbarHost` in `MaterialTheme`
 
