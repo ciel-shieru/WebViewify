@@ -101,8 +101,18 @@ class WebViewifyPlugin : Plugin<Project> {
                     }
                 }
 
-                // Check generated manifests for ACTION_VIEW / BROWSABLE / autoVerify on MainActivity
-                val manifestPatterns = listOf(Regex("android\\.intent\\.action\\.VIEW"), Regex("BROWSABLE"), Regex("autoVerify=\"true\""))
+                // Check generated manifests for ACTION_VIEW / BROWSABLE / autoVerify on MainActivity.
+                // The check targets <intent-filter> blocks, not <queries> blocks (which legitimately
+                // use android.intent.action.VIEW for mailto:/tel:/sms: package visibility).
+                val manifestPatterns = listOf(
+                    // ACTION_VIEW must appear in <intent-filter>, not inside <queries>
+                    // We check for the intent-filter pattern by looking for ACTION_VIEW followed
+                    // by BROWSABLE or autoVerify (which are the dangerous patterns from deep-links).
+                    // Standalone ACTION_VIEW inside <queries> is safe.
+                    Regex("""<intent-filter[\s\S]*?android\.intent\.action\.VIEW"""),
+                    Regex("BROWSABLE"),
+                    Regex("autoVerify=\"true\"")
+                )
                 if (generatedBase.isDirectory) {
                     generatedBase.listFiles()?.filter { it.isDirectory }?.forEach { genDir ->
                         val manifest = File(genDir, "src/main/AndroidManifest.xml")
@@ -138,11 +148,27 @@ class WebViewifyPlugin : Plugin<Project> {
                     }
                 }
 
+                // F-33: verify MainActivity attaches both hardened clients to the WebView.
+                val mainActivityKt = File(codeAppSrc, "app/webview/runtime/MainActivity.kt")
+                if (mainActivityKt.isFile) {
+                    val ktContent = mainActivityKt.readText()
+                    val hasWebViewClientWiring = Regex("""webView(?:\.webViewClient)\s*=\s*webViewClient""").containsMatchIn(ktContent)
+                    val hasWebChromeClientWiring = Regex("""webView(?:\.webChromeClient)\s*=\s*webChromeClient""").containsMatchIn(ktContent)
+                    if (!hasWebViewClientWiring) {
+                        project.logger.error("MainActivity is missing 'webView.webViewClient = webViewClient' — navigation policy will be bypassed (F-33)")
+                        errors++
+                    }
+                    if (!hasWebChromeClientWiring) {
+                        project.logger.error("MainActivity is missing 'webView.webChromeClient = webChromeClient' — permission and window policy will be bypassed (F-33)")
+                        errors++
+                    }
+                }
+
                 if (errors > 0) {
                     throw RuntimeException("Connection containment verification failed with $errors error(s). See ADR-0006.")
                 }
 
-                project.logger.lifecycle("Connection containment verification passed (${sourceDirs.size} source dirs, ${buildFilePaths.size} build files checked)")
+                project.logger.lifecycle("Connection containment verification passed (${sourceDirs.size} source dirs, ${buildFilePaths.size} build files, MainActivity wiring verified)")
             }
         }
 

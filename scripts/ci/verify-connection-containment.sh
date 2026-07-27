@@ -29,7 +29,7 @@ for manifest in "$PROJECT_ROOT"/generated/*/src/main/AndroidManifest.xml; do
     [ -f "$manifest" ] || continue
     APP_NAME=$(basename "$(dirname "$(dirname "$manifest")")")
 
-    if rg 'android\.intent\.action\.VIEW' "$manifest" >/dev/null 2>&1; then
+    if rg -P '(?s)<intent-filter[\s\S]*?android\.intent\.action\.VIEW' "$manifest" >/dev/null 2>&1; then
         ERRORS="${ERRORS}\n[$APP_NAME] AndroidManifest contains android.intent.action.VIEW"
         FAILED=1
     fi
@@ -68,6 +68,20 @@ for buildfile in "$PROJECT_ROOT"/generated/*/build.gradle.kts; do
         FAILED=1
     fi
 done
+
+# --- F-33: verify MainActivity attaches both hardened clients to the WebView ---
+echo "=== Checking MainActivity WebView client wiring (F-33) ==="
+MAIN_ACTIVITY="$PROJECT_ROOT/code/app/src/main/java/app/webview/runtime/MainActivity.kt"
+if [ -f "$MAIN_ACTIVITY" ]; then
+    if ! rg 'webView(\.webViewClient)?\s*=\s*webViewClient' "$MAIN_ACTIVITY" >/dev/null 2>&1; then
+        ERRORS="${ERRORS}\nMainActivity missing 'webView.webViewClient = webViewClient' — navigation policy bypassed (F-33)"
+        FAILED=1
+    fi
+    if ! rg 'webView(\.webChromeClient)?\s*=\s*webChromeClient' "$MAIN_ACTIVITY" >/dev/null 2>&1; then
+        ERRORS="${ERRORS}\nMainActivity missing 'webView.webChromeClient = webChromeClient' — permission/window policy bypassed (F-33)"
+        FAILED=1
+    fi
+fi
 
 # --- Summary ---
 echo ""
