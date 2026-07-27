@@ -1,11 +1,17 @@
 package app.webview
 
+import android.app.DownloadManager
+import android.content.Context
+import android.net.Uri
+import android.webkit.DownloadListener
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.config.getFromAppConfigString
+import app.webview.security.OriginAllowlist
 
 object WebViewHardening {
 
@@ -32,6 +38,42 @@ object WebViewHardening {
                 settings,
                 getFromAppConfigBoolean("WEBVIEW_SAFE_BROWSING", true)
             )
+        }
+        // F-10 per ADR-0017: register a DownloadListener iff the config opts in.
+        // When `false` (the default and the posture for all 10 current configs),
+        // no listener is registered, so any download attempt is silently blocked.
+        if (getFromAppConfigBoolean("WEBVIEW_ENABLE_DOWNLOADS", false)) {
+            webView.setDownloadListener(createDownloadListener(webView.context))
+        }
+    }
+
+    private fun createDownloadListener(context: Context): DownloadListener {
+        val allowlist = runCatching { OriginAllowlist.getInstance(context) }.getOrNull()
+        return DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+            // Defence in depth: the request already passed shouldInterceptRequest's
+            // origin check, but the download MIME-sniffing path can diverge, so we
+            // re-validate against the allowlist before dispatching to DownloadManager.
+            if (allowlist != null && !allowlist.isAllowedOrigin(url)) {
+                android.util.Log.w("WebViewHardening", "Blocked download from non-allowlisted URL")
+                return@DownloadListener
+            }
+            try {
+                val request = DownloadManager.Request(Uri.parse(url))
+                request.setMimeType(mimetype)
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                request.setAllowedOverMetered(true)
+                request.setAllowedOverRoaming(false)
+                if (!contentDisposition.isNullOrEmpty()) {
+                    request.setTitle(contentDisposition)
+                }
+                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(request)
+            } catch (e: Exception) {
+                android.util.Log.w("WebViewHardening", "Failed to enqueue download", e)
+                runCatching {
+                    Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
