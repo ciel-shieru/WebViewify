@@ -14,10 +14,10 @@
 
 The codebase is a memory-safe Kotlin application with **no native code** and a deliberately small attack surface (one exported launcher activity, no services/receivers/providers, no JS bridges, `usesCleartextTraffic=false`, `allowBackup=false`, no `sharedUserId`, no analytics/tracking SDKs). The baseline sandbox posture is good and most of ADR-0001's navigation/cookie/network policy is correctly implemented.
 
-However the audit found **32 actionable findings**, including:
+However the audit found **33 actionable findings**, including:
 
 - **1 CRITICAL** — `targetSdk`/`compileSdk` are `35` (Android 15), not `37` (Android 17). The entire checklist is scoped to API 37; nearly every §17/§20–§26 behavior is gated on `targetSdk=37` and is therefore not in effect.
-- **7 HIGH** — Passkey opt-in is silently bypassed by a missing `return`; Safe Browsing is never actually enabled nor are hits handled; `onLoadResource` only logs dangerous schemes instead of blocking them; renderer-crash recovery returns `false` (crashes the app instead of recovering); the Chrome-client permission gate compares WebView `PermissionRequest` resources against URI *schemes* (broken logic); a GMS-only dependency (`credentials-play-services-auth`) plus a Firebase entry are present despite the GMS-free objective; the generated manifest emits an invalid `android:pictureInPictureMode` attribute (PiP silently non-functional).
+- **8 HIGH** — Passkey opt-in is silently bypassed by a missing `return`; Safe Browsing is never actually enabled nor are hits handled; `onLoadResource` only logs dangerous schemes instead of blocking them; renderer-crash recovery returns `false` (crashes the app instead of recovering); the Chrome-client permission gate compares WebView `PermissionRequest` resources against URI *schemes* (broken logic); a GMS-only dependency (`credentials-play-services-auth`) plus a Firebase entry are present despite the GMS-free objective; the generated manifest emits an invalid `android:pictureInPictureMode` attribute (PiP silently non-functional); `HardenedWebViewClient` and `HardenedWebChromeClient` are never attached to the `WebView` after the Jetpack Compose migration, bypassing the entire navigation policy and hardening stack.
 - **14 MEDIUM** — Passkey/Push/UserData managers are never instantiated at runtime (documented features are dead code); WebView hardening ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config; cookie policy hardcodes third-party cookies off; `setDataDirectorySuffix`/`disableWebView`/`applyDebugSettings` defined but never called; URLs/PII logged at debug level; no `dataExtractionRules`; stale/beta dependency versions; notification permission callback flow is broken; `assetlinks.json` ships with an all-zeros fingerprint; config validator misses wildcard/push/permissions rules; deprecated `onBackPressed` (no Predictive Back); no baseline profile; no GrapheneOS network-toggle resilience.
 - **10 LOW** — stringly-typed reflection config loader; non-thread-safe `permissionCallbacks` map; implicit external intent for `mailto:`/`tel:`; test manifest uses `QUERY_ALL_PACKAGES`/`DUMP` (acceptable for instrumentation); wildcard host validation absent; no `StrictMode` in CI; `fullBackupContent="false"` is an invalid value; `handleIntent` ignores its `Intent` argument; `onRestoreInstanceState` no-op; typo'd `app:app:name` in ADR-0001 examples leaking into generated `applicationId` examples (documentation only).
 - **Sections confirmed PASS** are listed in §"Compliant baseline" below.
@@ -63,6 +63,7 @@ The single most impactful remediation is bumping `compileSdk`/`targetSdk` to `37
 | F-30 | LOW | §27 | `handleIntent(intent)` ignores its `Intent` argument, always loads `start_url` (misnamed) | `MainActivity.kt:151-156` |
 | F-31 | LOW | §4, AGENTS | `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op (state restore incomplete) | `MainActivity.kt:118-125` |
 | F-32 | LOW | §30, AGENTS | `firebase-messaging` (GMS) entry retained in version catalog | `gradle/libs.versions.toml:21,48` |
+| F-33 | HIGH | §14, ADR-0001, ADR-0006 | `HardenedWebViewClient` and `HardenedWebChromeClient` never attached to `WebView` — entire navigation policy and permission gating stack bypassed (Jetpack Compose migration regression) | `MainActivity.kt` (`AndroidView.factory`) |
 
 ---
 
@@ -430,6 +431,33 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 
 **Resolution:** Remove the `firebase-messaging` version and library entries. If a future ADR reintroduces native push, use a non-GMS provider (UnifiedPush) and add its version then. (Ties into F-07.)
 
+### F-33 · HIGH · `HardenedWebViewClient` and `HardenedWebChromeClient` never attached to `WebView`
+
+**Checklist:** §14 (navigation policy); §2/§3/§9 (permission gating); ADR-0001 **WebView Hardening** and **Navigation Policy**; ADR-0006 **Connection Containment**.
+
+**Evidence:** Commit `bcdec05` (2026-06-21, *"Migrate to Jetpack Compose and add Picture-in-Picture support"*) replaced the explicit `setupWebViewClients()` method — which assigned `webView.webViewClient = HardenedWebViewClient(...)` and `webView.webChromeClient = HardenedWebChromeClient(...)` — with a Compose `AndroidView.factory` block that only called `webViewClient.setWebView(this)` and `webChromeClient.onWebViewAttached(this)`. These calls store the `WebView` reference for internal use by the client objects (`loadUrl()`, `reload()`, `WebViewCompat` calls), but **do not attach the clients to the `WebView`**. The `WebView` therefore uses the Android default `WebViewClient` and `WebChromeClient`, which provide no navigation interception, no permission gating, no Safe Browsing hit handling, no SSL error cancellation, and no renderer-crash recovery.
+
+A `grep` for `webView.webViewClient` or `webView.webChromeClient` in `MainActivity.kt` before the fix returns zero matches. The `AndroidView.factory` and `.update` blocks contain only the internal-reference calls.
+
+**Impact:** **ALL** ADR-0001 navigation policy and WebView hardening is effectively disabled at runtime, despite being correctly coded in client classes and verified by unit tests (`UrlPolicyTest.kt` tests the client class in isolation, not the wiring layer). In practice:
+- `https://` links to non-allowlisted origins load in the WebView (no `shouldOverrideUrlLoading` interception)
+- `http://`, `file://`, `content://`, `data:`, `javascript:`, `intent://` are not intercepted (default behaviour)
+- `mailto:`, `tel:`, `sms:` may launch external apps without going through the config-controlled `handleExternalScheme` path
+- Safe Browsing hits, SSL errors, renderer crashes all use default behaviour
+- Fullscreen video, permission requests, geolocation prompts, file choosers bypass all origin-scoped policy
+
+The E2E test suite missed this because `NavigationSecurityTest` replaces `webView.webViewClient` with its own test client before running navigations, restoring the original (which is the default `WebViewClient`, not the hardened one) at the end. No test asserts `webView.webViewClient is HardenedWebViewClient` at runtime.
+
+**Resolution:**
+1. Append `webViewClient = webViewClient` and `webChromeClient = webChromeClient` to the `AndroidView.factory` block (inside `apply`), and `webView.webViewClient = webViewClient` and `webView.webChromeClient = webChromeClient` to the `update` block. See commit `6b60c77`.
+2. Add `testHardenedClientsAreAttachedToWebView`: E2E instrumentation test that asserts both client types at runtime. See commit `5e6af2d`.
+3. Add `testOffOriginHttpsBlockedInWebView`: E2E test exercising the production `shouldOverrideUrlLoading` path. See commit `5e6af2d`.
+4. Extend `verifyConnectionContainment` (Gradle task + shell script) with a regex guard that fails if `MainActivity.kt` is missing either assignment. See commit `80e8521`.
+5. Create ADR-0015 (`docs/adr/0015-jetpack-compose-webview-client-wiring-regression.md`).
+6. Add gotcha to `AGENTS.md`.
+
+**Fix (2026-07-26, ADR-0015):** Committed in `6b60c77` (fix), `5e6af2d` (tests), `80e8521` (static guard). Verified by `./gradlew verifyConnectionContainment` (passes) and both new instrumentation tests passing on debug builds. Appendix A status matrix updated.
+
 ---
 
 ## Compliant Baseline (confirmed PASS)
@@ -530,7 +558,7 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 ## Developer Checklist — All Audit Findings
 
 > **For project developers.** A single, sortable view of every finding raised by
-> this audit (F-01 … F-32), with the closure status of each. Use this to
+> this audit (F-01 … F-33), with the closure status of each. Use this to
 > (a) verify which findings are already fixed before opening a new PR, and
 > (b) identify the next remediation to pick up. Update the **Status** column
 > to `[x]` and the **Closed by** column when you ship a fix.
@@ -553,6 +581,7 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 - [x] **F-06** — `isResourceAllowed` compares `PermissionRequest` resources against URI schemes (broken). **Closed by [ADR-0011](0011-resolve-open-high-audit-findings-f-03-f-06-f-08.md)** (`fix(security): [SECURITY] close audit F-06 per ADR-0011 — PermissionRequest resource mapping`). Added `RESOURCE_BY_PERM` map and `allowedResources` set in `HardenedWebChromeClient`; unit tests in `HardenedWebChromeClientPermissionTest.kt`.
 - [x] **F-07** — GMS-only `credentials-play-services-auth` + Firebase dependency. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both removed; `androidx.credentials:credentials` (GMS-free) is the sole Credentials dependency.
 - [x] **F-08** — Generated manifest emits invalid `android:pictureInPictureMode` attribute (PiP silently non-functional). **Closed by [ADR-0011](0011-resolve-open-high-audit-findings-f-03-f-06-f-08.md)** (`fix(security): [SECURITY] close audit F-08 per ADR-0011 — manifest supportsPictureInPicture attribute`). Replaced with `android:supportsPictureInPicture="true"` + `android:resizeableActivity="true"`. Unit tests in `ManifestGeneratorTest.kt`.
+- [x] **F-33** — `HardenedWebViewClient` and `HardenedWebChromeClient` never attached to `WebView`. **Closed by [ADR-0015](0015-jetpack-compose-webview-client-wiring-regression.md)** (`fix(security): [SECURITY] attach HardenedWebViewClient and HardenedWebChromeClient to WebView`). Clients now attached in `AndroidView` factory and update blocks. Regression test: `testHardenedClientsAreAttachedToWebView`. Static guard: `verifyConnectionContainment` now requires the wiring patterns.
 
 ### Medium
 
@@ -586,14 +615,15 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Status Summary
 
-| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Still open |
-|---|---:|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 |
-| HIGH | 7 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 0 |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
-| **Total** | **32** | **12** | **3** | **1** | **19** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Still open |
+|---|---:|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 |
+| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 9 (F-09–F-12, F-17–F-19, F-21, F-22) |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 7 (F-24, F-25, F-27, F-28, F-29, F-30, F-31) |
+| **Total** | **33** | **12** | **3** | **1** | **1** | **19** |
 
 Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
 Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
-Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011): 16 / 32 closed.
+Closed in ADR-0015: 1 finding (F-33).
+Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015): 17 / 33 closed.
