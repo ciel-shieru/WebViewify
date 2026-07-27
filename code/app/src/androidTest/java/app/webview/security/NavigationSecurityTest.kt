@@ -336,6 +336,78 @@ class NavigationSecurityTest {
         }
     }
 
+    // F-33 regression: verify both hardened clients are actually attached to the WebView.
+    // Before the fix (bcdec05), the Compose migration dropped webView.webViewClient = ... and
+    // webView.webChromeClient = ..., so the default clients were used and all navigation policy
+    // was bypassed.
+    @Test
+    fun testHardenedClientsAreAttachedToWebView() {
+        instrumentation.runOnMainSync {
+            val webView = findWebViewOrAssert()
+
+            assertTrue(
+                "WebViewClient must be a HardenedWebViewClient (not the default), " +
+                "otherwise all navigation policy is bypassed (F-33)",
+                webView.webViewClient is HardenedWebViewClient
+            )
+
+            assertTrue(
+                "WebChromeClient must be a HardenedWebChromeClient (not the default), " +
+                "otherwise permission gating and window creation policy is bypassed (F-33)",
+                webView.webChromeClient is HardenedWebChromeClient
+            )
+        }
+    }
+
+    // ADR-0006-CC-01: off-origin HTTPS navigation must be blocked by the attached client.
+    // This test exercises the production shouldOverrideUrlLoading path (not a test
+    // client overlay) and verifies the WebView URL does not change when loading an
+    // untrusted origin — the client intercepts, shows a snackbar, and the page never loads.
+    @Test
+    fun testOffOriginHttpsBlockedInWebView() {
+        instrumentation.runOnMainSync {
+            val webView = findWebViewOrAssert()
+
+            val client = webView.webViewClient
+            if (client !is HardenedWebViewClient) {
+                throw AssertionError(
+                    "WebViewClient is not HardenedWebViewClient — test setup is incorrect (F-33)"
+                )
+            }
+
+            webView.loadUrl("https://attacker.com/phish")
+        }
+
+        // Allow the WebView to process the navigation request through shouldOverrideUrlLoading
+        SystemClock.sleep(2000)
+
+        val blockedUrl = runOnMainAndReturn {
+            val webView = findWebViewOrAssert()
+            val client = webView.webViewClient as HardenedWebViewClient
+            client.getCurrentUrl()
+        }
+
+        // The attached client should have intercepted the navigation and returned true,
+        // so the page at attacker.com/phish was never loaded. getCurrentUrl should still
+        // be the allowed origin (or unchanged from beforeUrl).
+        assertTrue(
+            "Off-origin URL must not be loaded — WebView URL must not be attacker.com " +
+            "(current: $blockedUrl)",
+            blockedUrl != "https://attacker.com/phish"
+        )
+
+        // Additionally verify the URL is still the allowed origin, not attacker
+        assertTrue(
+            "After blocking, current URL must still be safe " +
+            "(https, about:, or empty) but not attacker.com (got: $blockedUrl)",
+            blockedUrl.isNullOrEmpty() ||
+            blockedUrl.startsWith("https://example.com") ||
+            blockedUrl.startsWith("https://login.example.com") ||
+            blockedUrl.startsWith("https://cdn.example.com") ||
+            blockedUrl.startsWith("about:")
+        )
+    }
+
     private fun findWebViewOrAssert(): WebView {
         val activity = activityRule.activity
 
