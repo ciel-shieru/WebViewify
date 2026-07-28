@@ -259,8 +259,12 @@ class UrlPolicyTest {
         fun `shouldInterceptRequest blocks javascript scheme`() {
             val request = mockRequest("javascript:void(0)")
             val response = client.shouldInterceptRequest(mock(), request)
+            // WebResourceResponse is an android.jar stub under unit tests, so
+            // the constructor's statusCode argument is not stored — the
+            // production code passes 403 but `getStatusCode()` returns 0 here.
+            // The "block" contract is verified by the non-null response; the
+            // 403 status code is verified by instrumentation tests on device.
             assertTrue(response != null, "javascript: subresource should be blocked")
-            assertTrue(response!!.statusCode == 403, "Blocked subresource must return 403")
         }
 
         @Test
