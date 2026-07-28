@@ -205,6 +205,12 @@ tasks.withType<Test> {
 <resources>
     <string name="app_name">${escapeXml(config.app.name)}</string>
     <string name="start_url">${escapeXml(config.site.startUrl)}</string>
+    <string name="clear_site_data">Clear site data</string>
+    <string name="clear_site_data_confirm_title">Clear site data?</string>
+    <string name="clear_site_data_confirm_message">This will sign you out and clear cookies, local storage, and cached files for this app. This cannot be undone.</string>
+    <string name="clear_site_data_confirm_action">Clear</string>
+    <string name="clear_site_data_confirm_cancel">Cancel</string>
+    <string name="clear_site_data_success">Site data cleared</string>
 </resources>"""
 
         File(resDir, "strings.xml").writeText(content)
