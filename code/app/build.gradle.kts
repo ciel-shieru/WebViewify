@@ -108,8 +108,24 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    jvmArgs(
-        "-XX:+EnableDynamicAgentLoading",
-        "-Djdk.attach.allowAttachSelf=true",
-    )
+    doFirst {
+        val agentJar: java.io.File? = classpath.files
+            .firstOrNull { it.name.startsWith("byte-buddy-agent-") }
+            ?: classpath.files.firstOrNull { it.name.startsWith("byte-buddy-agent") }
+        if (agentJar == null) {
+            throw GradleException(
+                "byte-buddy-agent not found on test classpath. " +
+                    "Mockito's InlineByteBuddyMockMaker requires it; restore the " +
+                    "org.mockito:mockito-core testImplementation in code/app/build.gradle.kts."
+            )
+        }
+        jvmArgs(
+            "-XX:+EnableDynamicAgentLoading",
+            "-Djdk.attach.allowAttachSelf=true",
+            "-javaagent:${agentJar.absolutePath}",
+        )
+        logger.lifecycle(
+            "testDebugUnitTest pre-attaching byte-buddy-agent: ${agentJar.absolutePath}"
+        )
+    }
 }
