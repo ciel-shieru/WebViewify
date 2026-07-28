@@ -15,7 +15,7 @@ import app.webview.config.getFromAppConfigString
 import app.webview.config.getFromAppConfigStringNullable
 import java.util.concurrent.ConcurrentHashMap
 
-class PushNotificationManager(
+open class PushNotificationManager(
     private val context: Context,
     private val webView: WebView,
     private val permissionLauncher: ActivityResultLauncher<String>? = null
