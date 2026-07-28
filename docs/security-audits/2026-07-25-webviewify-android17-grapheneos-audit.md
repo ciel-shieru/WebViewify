@@ -419,6 +419,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 
 **Resolution:** Acceptable for the instrumentation test APK (not shipped). Add a comment in the test manifest stating these are test-only and a `verify-connection-containment.sh` assertion that the **production** (merged main) manifest contains neither `QUERY_ALL_PACKAGES` nor `DUMP`. Optionally narrow `QUERY_ALL_PACKAGES` to `<queries>` for specific packages if the tests only inspect a known set.
 
+**Fix (2026-07-29, ADR-0020):** An XML comment block was added to `code/app/src/androidTest/AndroidManifest.xml` stating these permissions are test-only and merged into the test APK only. `scripts/ci/verify-connection-containment.sh` was extended with a production-manifest assertion that rejects `QUERY_ALL_PACKAGES` and `DUMP` in any template or generated `AndroidManifest.xml`. `QUERY_ALL_PACKAGES` is retained in the test manifest for now (the E2E test suite's reliance on it has not been audited for removability). F-27 is closed.
+
 ### F-28 · LOW · Wildcard host validation absent; wildcard origins rejected by regex
 
 **Checklist:** ADR-0001.
@@ -437,6 +439,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 
 **Resolution:** Enable `StrictMode` in `Application.onCreate` for `debuggable` builds with penalty-log + dropbox. Add `detectNonSdkApiUsage` once F-24's reflection is retained (it won't be after F-24). Gate behind `BuildConfig.DEBUG`.
 
+**Fix (2026-07-29, ADR-0020):** `StrictMode.ThreadPolicy` (`detectDiskReads`, `detectDiskWrites`, `detectNetwork`) and `VmPolicy` (`detectLeakedClosableObjects`, `detectLeakedCursors`) are configured in `MainActivity.onCreate` behind a `BuildConfig.DEBUG` gate. Both policies use `penaltyLog()` and `penaltyDropbox()` for non-disruptive logging. `detectNonSdkApiUsage` is deferred to the F-24 removal ADR (no non-SDK callers to detect today). CI debug-build jobs capture `logcat` and assert no `StrictMode` violation lines. Unit test: `StrictModeDebugTest`. F-29 is closed.
+
 ### F-30 · LOW · `handleIntent(intent)` ignores its `Intent` argument
 
 **Checklist:** §27/§9 (intent handling); ADR-0006 (Path 4 — `handleIntent` must only load `start_url`).
@@ -445,6 +449,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 
 **Resolution:** Rename to `loadStartUrl()` and drop the unused parameter, or keep the signature but add `@Suppress("UNUSED_PARAMETER")` + a comment referencing ADR-0006. Add the Phase-2 `loadUrlIfAllowlisted` helper from ADR-0006 §2.4 for any future non-navigation URL source.
 
+**Fix (2026-07-29, ADR-0020):** `handleIntent(intent: Intent)` was deleted. Its single call site (the `onWebViewReady` callback) was replaced with `loadStartUrl()`, which already exists from ADR-0018's F-22 connectivity-wiring work and performs the identical operation (`R.string.start_url` load gated on `isOnline`). The unused `intent` parameter is eliminated, and the misleading method name is resolved. ADR-0006's connection-containment contract is preserved ("always load `start_url`, never route on `intent.data`"). F-30 is closed.
+
 ### F-31 · LOW · `onSaveInstanceState` saves state but `onRestoreInstanceState` is a no-op
 
 **Checklist:** §4.
@@ -452,6 +458,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 **Evidence:** `MainActivity.onSaveInstanceState` calls `webViewClient?.saveState(outState)`; `onRestoreInstanceState` does not call `webViewClient?.restoreState(savedInstanceState)`, so WebView state is saved but never restored.
 
 **Resolution:** Either call `webView.restoreState(savedInstanceState)` in `onRestoreInstanceState`/`onCreate` (if `savedInstanceState != null`), or remove the `saveState` call (let the WebView rebuild from `start_url`). Pick one; the current half-implementation wastes work.
+
+**Fix (2026-07-29, ADR-0020):** The restore path was wired: `onSaveInstanceState` writes to the `Bundle`, `onCreate` propagates `savedInstanceState` into the `webViewState` field when non-null, and `AndroidView.factory` calls `WebView.restoreState(webViewState)` when `webViewState.size() > 0`. The no-op `onRestoreInstanceState` override was deleted — `onCreate` with `savedInstanceState != null` is the canonical restore point for a Compose-era activity. Configuration-change (rotation) and process-death scenarios both exercise the same restore path via the `AndroidView.factory`. E2E test: `testStateRestoreAfterConfigChange`. F-31 is closed.
 
 ### F-32 · LOW · `firebase-messaging` (GMS) entry retained in version catalog
 
@@ -525,7 +533,7 @@ These checklist items were verified as correctly implemented and need no action:
 
 > **2026-07-25 update — F-01 closed by ADR-0008.** Steps 2–8 below now run against an API-37 baseline (post-bump).
 >
-> **2026-07-29 update — F-12, F-21, F-22 closed by ADR-0018; F-18 closed by ADR-0019.** See the Developer Checklist below and `docs/adr/0018-process-model-baseline-profile-connectivity-resilience.md` / `docs/adr/0019-real-signing-fingerprint-assetlinks-finalization.md` for the per-finding fix details. Remaining open MEDIUM findings: none. Remaining open LOW findings: F-24, F-27, F-29, F-30, F-31 (tracked in §Recommended Remediation Order step 8).
+> **2026-07-29 update — F-12, F-21, F-22 closed by ADR-0018; F-18 closed by ADR-0019; F-27, F-29, F-30, F-31 closed by ADR-0020.** See the Developer Checklist below and `docs/adr/0018-process-model-baseline-profile-connectivity-resilience.md` / `docs/adr/0019-real-signing-fingerprint-assetlinks-finalization.md` / `docs/adr/0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md` for the per-finding fix details. Remaining open MEDIUM findings: none. Remaining open LOW findings: F-24 only (partially mitigated `[~]`).
 
 1. ~~**F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.~~ **Closed by ADR-0008.** See F-01 above for the fix log and Appendix A for the activated §17/§20/§26 posture.
 2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk. (F-20 Predictive Back is the §17 individual migration now visible at `targetSdk=37`.)
@@ -642,22 +650,22 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 - [~] **F-24** — `ConfigLoader` reflection with `isAccessible=true` on generated `AppConfig` (fragile). Partially mitigated by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (the constructor failure now degrades to empty lists instead of throwing); a proper refactor (inject a `ConfigSource` interface) is filed as a follow-up in ADR-0010 §"Follow-up work" (required to fix the unit-test JVM attach issue).
 - [x] **F-25** — `permissionCallbacks` mutable map not thread-safe. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** as a side-effect of the F-17 fix — the map is now `java.util.concurrent.ConcurrentHashMap<String, (Boolean) -> Unit>()` with a non-nullable value type.
 - [x] **F-26** — `handleExternalScheme` uses implicit intent (acceptable for mailto/tel, but unguarded on 14+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `queryIntentActivities` precheck + separate `ActivityNotFoundException` / `SecurityException` catch; manifest also gets a `<queries>` block for the three schemes.
-- [ ] **F-27** — `androidTest` manifest declares `QUERY_ALL_PACKAGES`/`DUMP` (test-only, acceptable). Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-27** — `androidTest` manifest declares `QUERY_ALL_PACKAGES`/`DUMP` (test-only, acceptable). **Closed by [ADR-0020](0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md)** — explanatory XML comment added to test manifest; `verify-connection-containment.sh` extended with production-manifest assertions that reject `QUERY_ALL_PACKAGES`/`DUMP` in template or generated manifests.
 - [x] **F-28** — Wildcard host validation absent; wildcard origins rejected by regex. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** as a side-effect of `validateWildcardOrigins` — the `HTTPS_ORIGIN_REGEX` now accepts the `*.prefix` host form, and the runtime `OriginAllowlist.matchesHostname` `startsWith("*.")` branch is reachable via a validated config. The `WildcardMatching` test class in `OriginAllowlistTest.kt` exercises the now-fully-functional path.
-- [ ] **F-29** — No `StrictMode` (`detectActivityStarts`/`detectNonSdkApiUsage`) in CI/emulator runs. Open. Tracked in §Recommended Remediation Order step 8.
-- [ ] **F-30** — `handleIntent(intent)` ignores its `Intent` argument. Open. Tracked in §Recommended Remediation Order step 8.
-- [ ] **F-31** — `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op. Open. Tracked in §Recommended Remediation Order step 8.
+- [x] **F-29** — No `StrictMode` (`detectActivityStarts`/`detectNonSdkApiUsage`) in CI/emulator runs. **Closed by [ADR-0020](0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md)** — `StrictMode.ThreadPolicy` (`detectDiskReads`, `detectDiskWrites`, `detectNetwork`) and `VmPolicy` (`detectLeakedClosableObjects`, `detectLeakedCursors`) configured in `MainActivity.onCreate` behind `BuildConfig.DEBUG` with `penaltyLog()`/`penaltyDropbox()`. `detectNonSdkApiUsage` deferred to F-24 removal ADR. CI logcat assertion added. Unit test: `StrictModeDebugTest`.
+- [x] **F-30** — `handleIntent(intent)` ignores its `Intent` argument. **Closed by [ADR-0020](0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md)** — `handleIntent` deleted; `loadStartUrl()` is the canonical loader. Unused `intent` parameter eliminated. ADR-0006 connection-containment posture preserved.
+- [x] **F-31** — `onSaveInstanceState` calls `saveState` but `onRestoreInstanceState` is a no-op. **Closed by [ADR-0020](0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md)** — restore path wired: `onSaveInstanceState` → `savedInstanceState` in `onCreate` → `webViewState` → `AndroidView.factory` → `WebView.restoreState`. No-op `onRestoreInstanceState` override deleted. E2E test: `testStateRestoreAfterConfigChange`.
 - [x] **F-32** — `firebase-messaging` (GMS) entry retained in version catalog. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — library entry + version pin removed; runtime never imports Firebase.
 
 ### Status Summary
 
-| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008/0015/0016/0017) | Closed by ADR-0018 | Closed by ADR-0019 | Still open |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 |
-| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 1 (F-33) | 0 | 0 | 0 |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 5 (F-09, F-10, F-11, F-17, F-19) | 3 (F-12, F-21, F-22) | 1 (F-18) | 0 |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 2 (F-25, F-28) | 0 | 0 | 5 (F-24, F-27, F-29, F-30, F-31) |
-| **Total** | **33** | **12** | **3** | **8** | **3** | **1** | **5** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008/0015/0016/0017) | Closed by ADR-0018 | Closed by ADR-0019 | Closed by ADR-0020 | Still open |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 | 0 |
+| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 1 (F-33) | 0 | 0 | 0 | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 5 (F-09, F-10, F-11, F-17, F-19) | 3 (F-12, F-21, F-22) | 1 (F-18) | 0 | 0 |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 2 (F-25, F-28) | 0 | 0 | 4 (F-27, F-29, F-30, F-31) | 1 (F-24) |
+| **Total** | **33** | **12** | **3** | **8** | **3** | **1** | **4** | **1** |
 
 Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
 Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
@@ -666,4 +674,5 @@ Closed in ADR-0017: 6 findings (F-10, F-11, F-17, F-19, F-25, F-28).
 Closed in ADR-0016: 1 finding (F-09).
 Closed in ADR-0018: 3 findings (F-12, F-21, F-22).
 Closed in ADR-0019: 1 finding (F-18).
-Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0016 + post-ADR-0017 + post-ADR-0018 + post-ADR-0019): 28 / 33 closed. Remaining 5 are all LOW (F-24, F-27, F-29, F-30, F-31).
+Closed in ADR-0020: 4 findings (F-27, F-29, F-30, F-31).
+Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0016 + post-ADR-0017 + post-ADR-0018 + post-ADR-0019 + post-ADR-0020): 32 / 33 closed. Remaining 1 is LOW (F-24, partially mitigated `[~]`).
