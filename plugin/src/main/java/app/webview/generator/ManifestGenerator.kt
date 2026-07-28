@@ -13,8 +13,15 @@ class ManifestGenerator {
         }
 
         val permList = mapPermissions(config.permissions)
-        val permissions = if (permList.isNotEmpty()) {
-            permList.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
+        // F-22 per ADR-0018: always emit ACCESS_NETWORK_STATE. It is a
+        // normal (auto-granted, not runtime) permission required by
+        // ConnectivityManager.getActiveNetwork() and
+        // registerDefaultNetworkCallback(). ACCESS_LOCAL_NETWORK is
+        // intentionally NOT emitted (per ADR-0008 §20 behavioural-gate
+        // review; no current config talks to LAN devices).
+        val mergedPerms = (permList + "android.permission.ACCESS_NETWORK_STATE").distinct()
+        val permissions = if (mergedPerms.isNotEmpty()) {
+            mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
         } else {
             "    <uses-permission android:name=\"android.permission.INTERNET\" />"
         }

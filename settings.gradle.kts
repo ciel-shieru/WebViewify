@@ -143,6 +143,9 @@ android {
     compileSdk = 37
     buildFeatures {
         compose = true
+        // F-12 per ADR-0018: enable BuildConfig so MainActivity can
+        // reference BuildConfig.DEBUG for the WebView debugging gate.
+        buildConfig = true
     }
 
     defaultConfig {

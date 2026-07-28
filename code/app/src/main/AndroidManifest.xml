@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- F-22 per ADR-0018: required for ConnectivityManager.getActiveNetwork
+         and registerDefaultNetworkCallback. Normal permission (auto-granted,
+         not runtime). ACCESS_LOCAL_NETWORK is intentionally NOT declared
+         (per ADR-0008 §20 behavioural-gate review; no current config talks
+         to LAN devices). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <intent>
