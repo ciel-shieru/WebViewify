@@ -206,6 +206,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 - **Or delete them** per ADR-0001's "remove code that isn't necessary to fulfill documented ADR features" and re-introduce when scheduled.
 - Document the decision in an ADR (e.g., ADR-0009 "Passkey/Push runtime wiring"). Either way, resolve before claiming the features in ADR-0001.
 
+**Fix (2026-07-28, ADR-0016):** Wired all three managers via a new `OptInManagerWireUp` helper called from `MainActivity.wireOptInManagers(webView)` inside the `onWebViewReady` callback (after `WebViewHardening.applyHardening` / `CookiePolicy.applyDefaults` / `SafeBrowsingHelper.enable` / `webChromeClient.onWebViewAttached`). The helper is idempotent (nullable-field guards) so a renderer-rebuild path can re-wire fresh instances to a fresh `WebView` without leaking the old ones. Construction is gated by the documented opt-in flags: `PasskeyManager` is always constructed but `PasskeyManager.initialize()` short-circuits internally on `!isConfigured()` (F-03 fix per ADR-0011); `PushNotificationManager` is constructed only when `PUSH_NOTIFICATIONS_ENABLED`; `UserDataManager` is constructed only when the new opt-in `NATIVE_UI_CLEAR_DATA_AFFORDANCE` is true. A new Compose `WebViewComposeContent` parameter pair (`clearDataAffordanceEnabled`, `onClearSiteDataRequested`) renders an overflow `IconButton` with a `DropdownMenu` "Clear site data" item and an `AlertDialog` confirmation when the affordance flag is true; on confirm the manager's new `clearAllWebViewData(webView)` overload (which adds `webView.clearCache(true)` + `webView.clearHistory()` to the existing data-store clearing) is called and a success snackbar is shown. `PushNotificationManager` and `UserDataManager` are now `open class` so the JVM unit test (and any future Robolectric/Espresso test) can construct/subclass them — `PasskeyManager` was already `open` per ADR-0011. The new `nativeUi.clearDataAffordance` field is added to `NativeUiConfig` / `ConfigParser` / `AppGenerator` (dual-template sync per ADR-0005) and surfaces as `AppConfig.NATIVE_UI_CLEAR_DATA_AFFORDANCE` in the generated module. New JVM unit test `MainActivityWiringTest` (5 tests, all green) exercises the four gate combinations plus a runtime-class identity check. New E2E test `ClearDataAffordanceTest` (4 tests; androidTest source set) verifies the affordance renders in the Compose tree and that `passkeyManager` / `userDataManager` fields hold the correct runtime class on a `MainActivity` instance after launch, using a synthetic `app.webview.config.AppConfig` fixture on the test classpath to drive the reflection-based `ConfigLoader` path. No behaviour change for the 10 shipping apps — none set the new opt-in flags, so the wire-up activates the documented opt-in features and leaves the non-opted-in posture intact. The push half of the wire-up depends on the F-17 fix shipped by ADR-0017 (the `permissionCallbacks` map now actually stores the callback and routes the `ActivityResultLauncher` result back to the caller).
+
 ### F-10 · MEDIUM · `WebViewHardening.applyHardening` ignores `safeBrowsing`, `allowThirdPartyCookies`, `enableDownloads` config
 
 **Checklist:** §13; ADR-0001.
@@ -513,11 +515,13 @@ These checklist items were verified as correctly implemented and need no action:
 ## Recommended Remediation Order
 
 > **2026-07-25 update — F-01 closed by ADR-0008.** Steps 2–8 below now run against an API-37 baseline (post-bump).
+>
+> **2026-07-28 update — F-09 closed by ADR-0016; F-10/F-11/F-17/F-19 closed by ADR-0017.** See the Developer Checklist below and ADR-0016 / ADR-0017 for the per-finding fix details. Remaining open MEDIUM findings: F-12, F-18, F-21, F-22.
 
 1. ~~**F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.~~ **Closed by ADR-0008.** See F-01 above for the fix log and Appendix A for the activated §17/§20/§26 posture.
 2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk. (F-20 Predictive Back is the §17 individual migration now visible at `targetSdk=37`.)
 3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
-4. **F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.
+4. ~~**F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.~~ **Closed by ADR-0016** (2026-07-28). All three managers are now constructed from `MainActivity.wireOptInManagers(webView)` (gated by their opt-in flags). See F-09 above and ADR-0016 for the fix log.
 5. ~~**F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.~~ **Closed by ADR-0017** (2026-07-28). All four findings plus F-25 and F-28 (side effects). See ADR-0017 and the Developer Checklist below for the per-finding fix details.
 6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules.
 7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint.
@@ -606,7 +610,7 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Medium
 
-- [ ] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. Open. ADR-0016 ("Passkey/Push/UserData runtime wiring") is the dedicated ADR; not addressed in this batch.
+- [x] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. **Closed by [ADR-0016](0016-passkey-push-userdata-runtime-wiring.md)** (`fix(security): [SECURITY] close audit F-09 per ADR-0016 — wire Passkey/Push/UserData managers` + `feat(config): add nativeUi.clearDataAffordance opt-in flag per ADR-0016` + `test(security): add clear-data-affordance and passkey-wired E2E tests per ADR-0016`). `OptInManagerWireUp` helper is called from `MainActivity.wireOptInManagers(webView)` after hardening; new `MainActivityWiringTest` (5 JVM tests) verifies all four gate combinations; `ClearDataAffordanceTest` (4 E2E tests) verifies the Compose affordance + activity-field wiring via reflection. Push permission flow depends on F-17 fix shipped by ADR-0017.
 - [x] **F-10** — `WebViewHardening.applyHardening` ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (safeBrowsing half) and [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md) (allowThirdPartyCookies + enableDownloads halves)**. `WEBVIEW_SAFE_BROWSING` via `WebSettingsCompat.setSafeBrowsingEnabled`; `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` via `CookiePolicy.applyDefaults` (F-11); `WEBVIEW_ENABLE_DOWNLOADS` via a `DownloadListener` registration that re-validates URLs against `OriginAllowlist` before dispatching to `DownloadManager` with `VISIBILITY_VISIBLE`.
 - [x] **F-11** — `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-11 per ADR-0017 — CookiePolicy honours allowThirdPartyCookies config`). `setAcceptThirdPartyCookies(webView, allowThirdParty)` is now wired to the config; the `validateThirdPartyCookiesJustification` rule enforces the ADR-0001 review-process requirement. Unit test in `CookiePolicyTest.kt`.
 - [ ] **F-12** — `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called. Open. Tracked in §Recommended Remediation Order step 6.
@@ -636,16 +640,17 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Status Summary
 
-| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Closed by ADR-0017 | Still open |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 |
-| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 | 0 |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 4 (F-10, F-11, F-17, F-19) | 5 (F-09, F-12, F-18, F-21, F-22) |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 2 (F-25, F-28) | 5 (F-24, F-27, F-29, F-30, F-31) |
-| **Total** | **33** | **12** | **3** | **1** | **1** | **6** | **10** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Closed by ADR-0017 | Closed by ADR-0016 | Still open |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 | 0 |
+| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 | 0 | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 4 (F-10, F-11, F-17, F-19) | 1 (F-09) | 4 (F-12, F-18, F-21, F-22) |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 2 (F-25, F-28) | 0 | 5 (F-24, F-27, F-29, F-30, F-31) |
+| **Total** | **33** | **12** | **3** | **1** | **1** | **6** | **1** | **9** |
 
 Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
 Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
 Closed in ADR-0015: 1 finding (F-33).
 Closed in ADR-0017: 6 findings (F-10, F-11, F-17, F-19, F-25, F-28).
+Closed in ADR-0016: 1 finding (F-09).
 Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0017): 23 / 33 closed.
