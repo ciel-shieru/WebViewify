@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @DisplayName("DigitalAssetLinksGenerator")
@@ -138,6 +139,78 @@ class DigitalAssetLinksGeneratorTest {
             assertTrue(json2.contains("app.webview.two"), "Second output should contain second app ID")
             assertTrue(!json1.contains("app.webview.two"), "First should not contain second app ID")
             assertTrue(!json2.contains("app.webview.one"), "Second should not contain first app ID")
+        }
+    }
+
+    @Nested
+    @DisplayName("F-18 per ADR-0019 — PLACEHOLDER_FINGERPRINT distinction")
+    inner class PlaceholderFingerprintDistinction {
+
+        @Test
+        fun `real-fingerprint output does NOT contain the placeholder sentinel`() {
+            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
+            assertTrue(
+                !json.contains("00:00:00:00"),
+                "real-fingerprint output must not contain the placeholder sentinel substring"
+            )
+        }
+
+        @Test
+        fun `placeholder-fingerprint output DOES contain the placeholder sentinel`() {
+            val placeholder = "00".repeat(32).chunked(2).joinToString(":") { it }
+            val json = generator.generate(APP_ID, placeholder, listOf("exampleapp.example.com"))
+            assertTrue(
+                json.contains("00:00:00:00"),
+                "placeholder-fingerprint output must contain the placeholder sentinel substring (CI gate)"
+            )
+        }
+
+        @Test
+        fun `output for real fingerprint differs from output for placeholder`() {
+            val placeholder = "00".repeat(32).chunked(2).joinToString(":") { it }
+            val realJson = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
+            val placeholderJson = generator.generate(APP_ID, placeholder, listOf("exampleapp.example.com"))
+            assertTrue(
+                realJson != placeholderJson,
+                "real-fingerprint output must differ from placeholder output"
+            )
+        }
+    }
+
+    @Nested
+    @DisplayName("F-18 per ADR-0019 — structural JSON validation")
+    inner class StructuralJsonValidation {
+
+        @Test
+        fun `output parses as a valid JSON array via org_json`() {
+            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
+            val array = org.json.JSONArray(json.trimIndent())
+            assertTrue(array.length() == 1, "assetlinks.json should be a single-element array")
+        }
+
+        @Test
+        fun `first array element has the expected relation, namespace, package_name fields`() {
+            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
+            val array = org.json.JSONArray(json.trimIndent())
+            val entry = array.getJSONObject(0)
+            assertTrue(entry.has("relation"), "entry must have a 'relation' field")
+            assertTrue(entry.has("target"), "entry must have a 'target' field")
+            val target = entry.getJSONObject("target")
+            assertEquals("android_app", target.getString("namespace"),
+                "namespace must be 'android_app'")
+            assertEquals(APP_ID, target.getString("package_name"),
+                "package_name must equal the config's applicationId")
+        }
+
+        @Test
+        fun `first array element's sha256_cert_fingerprints array contains the fingerprint`() {
+            val json = generator.generate(APP_ID, FINGERPRINT, listOf("exampleapp.example.com"))
+            val array = org.json.JSONArray(json.trimIndent())
+            val target = array.getJSONObject(0).getJSONObject("target")
+            val fingerprints = target.getJSONArray("sha256_cert_fingerprints")
+            assertTrue(fingerprints.length() == 1, "should have exactly one fingerprint")
+            assertEquals(FINGERPRINT, fingerprints.getString(0),
+                "the fingerprint must equal the input")
         }
     }
 }
