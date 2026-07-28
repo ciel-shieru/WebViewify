@@ -134,7 +134,8 @@ object ConfigParser {
             topBar = castBoolOrNull(map["topBar"]) ?: false,
             pullToRefresh = castBoolOrNull(map["pullToRefresh"]) ?: true,
             offlineScreen = castBoolOrNull(map["offlineScreen"]) ?: true,
-            pipEnabled = castBoolOrNull(map["pipEnabled"]) ?: false
+            pipEnabled = castBoolOrNull(map["pipEnabled"]) ?: false,
+            clearDataAffordance = castBoolOrNull(map["clearDataAffordance"]) ?: false
         )
     }
 

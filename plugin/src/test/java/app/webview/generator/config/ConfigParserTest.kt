@@ -306,6 +306,31 @@ class ConfigParserTest {
         }
 
         @Test
+        fun `clearDataAffordance default is false`() {
+            val config = ConfigParser.parse(minimalConfig)
+            assertFalse(config.nativeUi.clearDataAffordance)
+        }
+
+        @Test
+        fun `clearDataAffordance true is parsed`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  clearDataAffordance: true
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertTrue(config.nativeUi.clearDataAffordance)
+        }
+
+        @Test
         fun `parsing config with 'appLinks' key fails with ADR-0006 message`() {
             val yaml = """
                 app:

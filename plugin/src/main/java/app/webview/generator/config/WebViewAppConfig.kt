@@ -48,7 +48,8 @@ data class NativeUiConfig(
     val topBar: Boolean = false,
     val pullToRefresh: Boolean = true,
     val offlineScreen: Boolean = true,
-    val pipEnabled: Boolean = false
+    val pipEnabled: Boolean = false,
+    val clearDataAffordance: Boolean = false
 )
 
 data class SigningConfig(
