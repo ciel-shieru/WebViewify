@@ -8,6 +8,7 @@ env_generate = true
 [tools]
 java = "temurin-21.0.11+10.0.LTS"
 gradle = "9.6.1"
+android-sdk = "22.0"
 
 # ---------------------------------------------------------------------------
 # Android SDK toolchain pin (per ADR-0008, ADR-0010).
