@@ -61,6 +61,7 @@ class ManifestGenerator {
 $permissions$pipFeature$queries
 
     <application
+        android:hardwareAccelerated="true"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"

@@ -3,6 +3,7 @@ package app.webview
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
+import android.view.View
 import android.webkit.DownloadListener
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -45,6 +46,8 @@ object WebViewHardening {
         if (getFromAppConfigBoolean("WEBVIEW_ENABLE_DOWNLOADS", false)) {
             webView.setDownloadListener(createDownloadListener(webView.context))
         }
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
     }
 
     private fun createDownloadListener(context: Context): DownloadListener {

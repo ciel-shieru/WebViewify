@@ -141,6 +141,23 @@ class WebViewHardeningDownloadTest {
         }
     }
 
+    @Nested
+    @DisplayName("Hardware acceleration and renderer priority")
+    inner class HardwareAccelerationAndRendererPriority {
+
+        @Test
+        fun `setLayerType is called with LAYER_TYPE_HARDWARE`() {
+            WebViewHardening.applyHardening(mockWebView)
+            verify(mockWebView).setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+        }
+
+        @Test
+        fun `setRendererPriorityPolicy is called with RENDERER_PRIORITY_IMPORTANT`() {
+            WebViewHardening.applyHardening(mockWebView)
+            verify(mockWebView).setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
+    }
+
     // ------------------------------------------------------------------
     // AppConfig reflection helpers
     // ------------------------------------------------------------------

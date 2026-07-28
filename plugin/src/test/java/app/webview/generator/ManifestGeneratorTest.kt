@@ -73,6 +73,21 @@ class ManifestGeneratorTest {
     }
 
     @Nested
+    @DisplayName("hardware acceleration")
+    inner class HardwareAcceleration {
+        @Test
+        @DisplayName("emits android:hardwareAccelerated=\"true\" on the application element")
+        fun `emits hardwareAccelerated true`() {
+            val manifest = ManifestGenerator().generate(configWithPip(pipEnabled = false))
+
+            assertTrue(
+                manifest.contains("android:hardwareAccelerated=\"true\""),
+                "Generated manifest must declare hardwareAccelerated=true:\n$manifest"
+            )
+        }
+    }
+
+    @Nested
     @DisplayName("when nativeUi.pipEnabled = false (default)")
     inner class PipDisabled {
         @Test

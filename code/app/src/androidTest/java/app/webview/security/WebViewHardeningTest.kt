@@ -14,6 +14,7 @@ package app.webview.security
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -224,5 +225,33 @@ class WebViewHardeningTest {
 
         assertTrue("User agent must be the default WebView agent (no custom tokens)",
             userAgent.isNotEmpty() && !userAgent.contains("WebViewify"))
+    }
+
+    @Test
+    fun testHardwareAccelerationIsEnabled() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var layerType = View.LAYER_TYPE_NONE
+
+        instrumentation.runOnMainSync {
+            val webView = WebView(context)
+            layerType = webView.layerType
+        }
+
+        assertEquals("WebView must use LAYER_TYPE_HARDWARE",
+            View.LAYER_TYPE_HARDWARE, layerType)
+    }
+
+    @Test
+    fun testRendererPriorityIsImportant() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var rendererPriority = WebView.RENDERER_PRIORITY_BOUND
+
+        instrumentation.runOnMainSync {
+            val webView = WebView(context)
+            rendererPriority = webView.rendererPriorityPolicy
+        }
+
+        assertEquals("Renderer priority must be RENDERER_PRIORITY_IMPORTANT",
+            WebView.RENDERER_PRIORITY_IMPORTANT, rendererPriority)
     }
 }
