@@ -573,6 +573,9 @@ nativeUi:
   topBar: false
   pullToRefresh: true
   offlineScreen: true
+  # clearDataAffordance: false  # opt-in (ADR-0016); when true, surface a
+                                 # Compose "Clear site data" affordance that
+                                 # calls UserDataManager.clearAllWebViewData
 
 signing:
   keyAlias: exampleapp-upload
