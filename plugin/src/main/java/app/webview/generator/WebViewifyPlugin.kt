@@ -3,12 +3,37 @@ package app.webview.generator
 import app.webview.generator.assetlinks.DigitalAssetLinksGenerator
 import app.webview.generator.config.*
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.TaskExecutionException
 import java.io.File
 
 class WebViewifyPlugin : Plugin<Project> {
+
+    companion object {
+        /**
+         * F-18 per ADR-0019: all-zeros placeholder fingerprint used at
+         * `generateWebViewApps` time (before the release APK exists and
+         * the real cert fingerprint can be extracted). The
+         * `finalizeAssetLinks<Slug>` task rejects the placeholder as a
+         * release-build hard-fail; the `validatePasskeysCertAvailable`
+         * validator (per ADR-0017) rejects a passkey-enabled release
+         * build that would otherwise ship this placeholder.
+         */
+        const val PLACEHOLDER_FINGERPRINT =
+            "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+
+        /**
+         * Sentinel substring used by `scripts/ci/build-release.sh` to
+         * assert that the produced release `assetlinks.json` does not
+         * contain the placeholder fingerprint. The full placeholder
+         * has 32 zero bytes (64 hex chars + 31 colons = 95 chars); a
+         * leading-substring check is sufficient because no real SHA-256
+         * fingerprint begins with eight zero bytes.
+         */
+        const val PLACEHOLDER_SENTINEL = "00:00:00:00"
+    }
 
     override fun apply(project: Project) {
         if (project != project.rootProject) {
@@ -219,6 +244,7 @@ class WebViewifyPlugin : Plugin<Project> {
         project.gradle.projectsEvaluated {
             registerAggregatedTasks(project)
             registerCleanBeforeAssemble(project)
+            registerFinalizeAssetLinksTasks(project, projectRoot)
         }
     }
 
@@ -252,18 +278,243 @@ class WebViewifyPlugin : Plugin<Project> {
         val assetlinksDir = File(assetlinksRoot, appId)
         assetlinksDir.mkdirs()
 
-        val placeholderFingerprint = "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
-
         val generator = DigitalAssetLinksGenerator()
         val content = generator.generate(
             appId = appId,
-            certFingerprint = placeholderFingerprint
+            certFingerprint = PLACEHOLDER_FINGERPRINT,
         )
 
         val outputFile = File(assetlinksDir, "assetlinks.json")
         outputFile.createNewFile()
         outputFile.writeText(content.trimIndent())
-        project.logger.warn("Generated placeholder AssetLinks for $appId — replace fingerprint for release builds (M-08)")
+        project.logger.warn("Generated placeholder AssetLinks for $appId — will be replaced with the real fingerprint by finalizeAssetLinks<Slug> after assembleRelease (F-18, ADR-0019)")
+    }
+
+    /**
+     * F-18 per ADR-0019: register per-slug `finalizeAssetLinks<Slug>`
+     * and `finalizeAssetLinksDebug<Slug>` tasks on the root project.
+     * The release task reads the signing-cert SHA-256 fingerprint
+     * from the produced release APK and writes a real-fingerprint
+     * `assetlinks.json` to `generated/<slug>/build/assetlinks/release/`.
+     * The debug task emits a separate debug-fingerprint
+     * `assetlinks.json` to `build/assetlinks/debug/`.
+     */
+    private fun registerFinalizeAssetLinksTasks(project: Project, projectRoot: File) {
+        val generatedSubprojects = project.subprojects.filter {
+            it.path.startsWith(":generated:")
+        }
+
+        if (generatedSubprojects.isEmpty()) {
+            return
+        }
+
+        val configFiles = ConfigDiscoverer.discover(projectRoot)
+        val labeled = configFiles.mapNotNull { cf ->
+            val slug = cf.parentFile?.name ?: return@mapNotNull null
+            try {
+                val config = ConfigParser.parse(cf)
+                Pair(slug, config)
+            } catch (e: Exception) {
+                null
+            }
+        }.toMap()
+
+        for ((slug, config) in labeled) {
+            registerFinalizeTaskForSlug(project, slug, config, release = true)
+            registerFinalizeTaskForSlug(project, slug, config, release = false)
+        }
+
+        project.tasks.register("finalizeAllWebViewAppsAssetLinksRelease", DefaultTask::class.java) { task ->
+            task.description = "Finalizes assetlinks.json with real release signing-cert fingerprints for all generated WebView apps (F-18)"
+            task.group = "webviewify"
+            labeled.keys.forEach { slug ->
+                task.dependsOn("finalizeAssetLinks${slug.replaceFirstChar { it.uppercase() }}")
+            }
+        }
+    }
+
+    private fun registerFinalizeTaskForSlug(project: Project, slug: String, config: WebViewAppConfig, release: Boolean) {
+        val taskName = if (release) {
+            "finalizeAssetLinks${slug.replaceFirstChar { it.uppercase() }}"
+        } else {
+            "finalizeAssetLinksDebug${slug.replaceFirstChar { it.uppercase() }}"
+        }
+        val dependsOnTask = if (release) "assembleRelease" else "assembleDebug"
+        val outputSubdir = if (release) "release" else "debug"
+
+        project.tasks.register(taskName, DefaultTask::class.java) { task ->
+            task.description = if (release) {
+                "Finalizes assetlinks.json with the real release signing-cert SHA-256 for $slug (F-18, ADR-0019)"
+            } else {
+                "Finalizes debug assetlinks.json with the debug-keystore SHA-256 for $slug (F-18, ADR-0019)"
+            }
+            task.group = "webviewify"
+            task.dependsOn(":generateWebViewApps")
+
+            task.doLast {
+                val generatedDir = File(project.rootProject.rootDir, "generated/$slug")
+                val apkDir = if (release) {
+                    File(generatedDir, "build/outputs/apk/release")
+                } else {
+                    File(generatedDir, "build/outputs/apk/debug")
+                }
+                val apk = apkDir.listFiles()
+                    ?.filter { it.extension == "apk" && !it.name.contains("unsigned") }
+                    ?.maxByOrNull { it.lastModified() }
+
+                val outDir = File(generatedDir, "build/assetlinks/$outputSubdir")
+                outDir.mkdirs()
+
+                val generator = DigitalAssetLinksGenerator()
+                val fingerprint: String
+                if (apk == null || !apk.exists()) {
+                    if (release) {
+                        throw GradleException(
+                            "Release APK not found at ${apkDir.absolutePath} — " +
+                                "ensure :generated:$slug:assembleRelease runs before " +
+                                "$taskName. Per ADR-0019, a release build must be " +
+                                "signed (a real keystore is required)."
+                        )
+                    } else {
+                        // F-18 per ADR-0019: debug-build path is soft-fail.
+                        // The debug assetlinks.json is for dev installs only
+                        // and is not security-relevant; emit the placeholder
+                        // and log a warning.
+                        project.logger.warn(
+                            "Debug APK not found at ${apkDir.absolutePath} — " +
+                                "emitting placeholder fingerprint for the debug " +
+                                "assetlinks.json (dev install only, not security-relevant)."
+                        )
+                    }
+                    fingerprint = PLACEHOLDER_FINGERPRINT
+                } else {
+                    fingerprint = readSigningCertSha256(apk)
+                        ?: if (release) {
+                            throw GradleException(
+                                "Could not extract signing-cert SHA-256 from $apk. " +
+                                    "Ensure apksigner (build-tools/37.0.0/apksigner) or " +
+                                    "keytool (Temurin 21) is on PATH. Per ADR-0019, " +
+                                    "$taskName hard-fails if the fingerprint is not " +
+                                    "extractable."
+                            )
+                        } else {
+                            project.logger.warn(
+                                "Could not extract debug-keystore SHA-256 from $apk — " +
+                                    "emitting placeholder for the debug assetlinks.json."
+                            )
+                            PLACEHOLDER_FINGERPRINT
+                        }
+                }
+
+                if (release && fingerprint == PLACEHOLDER_FINGERPRINT) {
+                    throw GradleException(
+                        "Computed fingerprint is the placeholder; the keystore is " +
+                            "not configured for the release build. Per ADR-0019, " +
+                            "$taskName hard-fails if the underlying keystore is " +
+                            "missing. Set KEYSTORE_PATH / KEYSTORE_PASSWORD / " +
+                            "KEY_ALIAS / KEY_PASSWORD (or place a real keystore at " +
+                            "generated/$slug/build/signing.jks)."
+                    )
+                }
+
+                val content = generator.generate(
+                    appId = config.app.applicationId,
+                    certFingerprint = fingerprint,
+                )
+                val outputFile = File(outDir, "assetlinks.json")
+                outputFile.writeText(content.trimIndent())
+                project.logger.lifecycle(
+                    "$taskName: wrote ${outputFile.absolutePath} " +
+                        "(fingerprint=${fingerprint.take(23)}…)"
+                )
+            }
+        }
+        // Make the task depend on the actual subproject task by referencing
+        // its full path. This must be done after the subproject is configured.
+        project.gradle.projectsEvaluated {
+            val subproject = project.subprojects.find { it.path == ":generated:$slug" }
+            subproject?.tasks?.findByName(dependsOnTask)?.let { subTask ->
+                project.tasks.findByName(taskName)?.dependsOn(subTask.path)
+            }
+        }
+    }
+
+    /**
+     * F-18 per ADR-0019: extract the signing-cert SHA-256 fingerprint
+     * from the produced APK. Prefers `apksigner verify --print-certs`
+     * (faster, reads the v2/v3 signing block directly); falls back to
+     * `keytool -printcert -jarfile` (JDK-shipped, no build-tools
+     * dependency). Both produce a colon-separated SHA-256 hex string
+     * in the `ab:cd:...:12` form that `assetlinks.json` expects.
+     *
+     * @return the SHA-256 fingerprint, or `null` if neither tool
+     *   produced a parseable result.
+     */
+    internal fun readSigningCertSha256(apk: File): String? {
+        val apksigner = locateApksigner()
+        if (apksigner != null) {
+            val fingerprint = runTool(listOf(apksigner, "verify", "--print-certs", apk.absolutePath))
+            val parsed = parseApksignerOutput(fingerprint)
+            if (parsed != null) return parsed
+        }
+        val keytool = locateKeytool()
+        if (keytool != null) {
+            val fingerprint = runTool(listOf(keytool, "-printcert", "-jarfile", apk.absolutePath))
+            val parsed = parseKeytoolOutput(fingerprint)
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun locateApksigner(): String? {
+        val androidHome = System.getenv("ANDROID_HOME") ?: return null
+        val buildToolsDir = File(androidHome, "build-tools")
+        if (!buildToolsDir.isDirectory) return null
+        // Prefer the latest installed build-tools version, fall back to
+        // scanning the directory for any apksigner binary.
+        val latest = buildToolsDir.listFiles()
+            ?.filter { it.isDirectory }
+            ?.maxByOrNull { it.name }
+            ?: return null
+        val apksigner = File(latest, if (System.getProperty("os.name").lowercase().contains("win")) "apksigner.bat" else "apksigner")
+        return if (apksigner.isFile) apksigner.absolutePath else null
+    }
+
+    private fun locateKeytool(): String? {
+        val javaHome = System.getProperty("java.home") ?: return null
+        val keytool = File(javaHome, if (System.getProperty("os.name").lowercase().contains("win")) "bin/keytool.exe" else "bin/keytool")
+        return if (keytool.isFile) keytool.absolutePath else null
+    }
+
+    private fun runTool(command: List<String>): String {
+        return try {
+            val process = ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            process.waitFor()
+            output
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Parse `apksigner verify --print-certs` output. The relevant line
+     * is `Signer #1 certificate SHA-256 digest: ab:cd:...:12`.
+     */
+    internal fun parseApksignerOutput(output: String): String? {
+        val regex = Regex("""SHA-256 digest:\s*([0-9A-Fa-f:]{95})""")
+        return regex.find(output)?.groupValues?.get(1)?.lowercase()
+    }
+
+    /**
+     * Parse `keytool -printcert -jarfile` output. The relevant line
+     * is `SHA256: ab:cd:...:12` (with a space, not a colon).
+     */
+    internal fun parseKeytoolOutput(output: String): String? {
+        val regex = Regex("""SHA256:\s*([0-9A-Fa-f:]{95})""")
+        return regex.find(output)?.groupValues?.get(1)?.lowercase()
     }
 
     private fun registerAggregatedTasks(project: Project) {
@@ -319,7 +570,7 @@ class WebViewifyPlugin : Plugin<Project> {
 
                     project.logger.lifecycle("Artifact: $apkName")
                     project.logger.lifecycle("Artifact: $aabName")
-                    project.logger.lifecycle("AssetLinks: build/assetlinks/$appId/assetlinks.json")
+                    project.logger.lifecycle("AssetLinks: build/assetlinks/$appId/assetlinks.json (placeholder; real fingerprint in generated/$slug/build/assetlinks/release/assetlinks.json after finalize)")
                 }
             }
         }
