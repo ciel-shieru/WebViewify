@@ -7,22 +7,22 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import app.webview.config.AppConfigReflection
 import app.webview.config.getFromAppConfigBoolean
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.mockito.MockedStatic
+import org.mockito.Mockito
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
-import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
-import java.lang.reflect.Field
-import java.lang.reflect.Modifier
 
 /**
  * F-10 per ADR-0017 — verify WebViewHardening.applyHardening registers a
@@ -37,6 +37,8 @@ class WebViewHardeningDownloadTest {
     private lateinit var mockSettings: WebSettings
     private var capturedListener: DownloadListener? = null
     private var mockContext: Context? = null
+    private var webViewFeatureStatic: MockedStatic<WebViewFeature>? = null
+    private var webSettingsCompatStatic: MockedStatic<WebSettingsCompat>? = null
 
     @BeforeEach
     fun setUp() {
@@ -46,10 +48,31 @@ class WebViewHardeningDownloadTest {
         whenever(mockWebView.context).thenReturn(mockContext)
         whenever(mockWebView.settings).thenReturn(mockSettings)
         whenever(mockSettings.javaScriptCanOpenWindowsAutomatically).thenReturn(false)
+        // `WebViewFeature.isFeatureSupported` reflects on
+        // `android.webkit.WebView.getFactory()` which was removed in
+        // Android 17 (API 37). Without a real WebView provider, the
+        // static initializer throws NoSuchMethodException. Stub the
+        // static to short-circuit the probe so `applyHardening` runs.
+        webViewFeatureStatic = mockStatic(WebViewFeature::class.java, Mockito.CALLS_REAL_METHODS)
+        webViewFeatureStatic!!
+            .`when`<Boolean> { WebViewFeature.isFeatureSupported(any()) }
+            .thenReturn(true)
+        // `WebSettingsCompat.setSafeBrowsingEnabled` internally calls
+        // `ApiFeature.isSupportedByWebView`, which has the same broken
+        // `WebView.getFactory()` probe. Stub the static to a no-op so
+        // the call path doesn't touch the broken WebView provider.
+        webSettingsCompatStatic = mockStatic(WebSettingsCompat::class.java, Mockito.CALLS_REAL_METHODS)
+        webSettingsCompatStatic!!
+            .`when`<Unit> { WebSettingsCompat.setSafeBrowsingEnabled(any(), any<Boolean>()) }
+            .then { /* no-op: Safe Browsing flag toggle is verified by E2E */ }
     }
 
     @AfterEach
     fun tearDown() {
+        webSettingsCompatStatic?.close()
+        webSettingsCompatStatic = null
+        webViewFeatureStatic?.close()
+        webViewFeatureStatic = null
         // Reset AppConfig flags touched by tests.
         clearConfigFlag("WEBVIEW_ENABLE_DOWNLOADS")
         clearConfigFlag("WEBVIEW_SAFE_BROWSING")
@@ -123,14 +146,10 @@ class WebViewHardeningDownloadTest {
     // ------------------------------------------------------------------
 
     private fun setConfigFlag(name: String, value: Any?) {
-        val cls = Class.forName("app.webview.config.AppConfig")
-        val instance = cls.getField("INSTANCE").get(null)
-        val field = instance.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.set(instance, value)
+        AppConfigReflection.setFlag(name, value)
     }
 
     private fun clearConfigFlag(name: String) {
-        setConfigFlag(name, null)
+        AppConfigReflection.clearFlag(name)
     }
 }
