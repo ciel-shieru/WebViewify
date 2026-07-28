@@ -540,9 +540,9 @@ These checklist items were verified as correctly implemented and need no action:
 3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
 4. ~~**F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.~~ **Closed by ADR-0016** (2026-07-28). All three managers are now constructed from `MainActivity.wireOptInManagers(webView)` (gated by their opt-in flags). See F-09 above and ADR-0016 for the fix log.
 5. ~~**F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.~~ **Closed by ADR-0017** (2026-07-28). All four findings plus F-25 and F-28 (side effects). See ADR-0017 and the Developer Checklist below for the per-finding fix details.
-6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules. (F-12, F-21, F-22 closed by ADR-0018; F-13, F-14, F-20 closed by ADR-0010.)
-7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint. (F-15, F-16 closed by ADR-0010; F-18 closed by ADR-0019.)
-8. **F-23–F-32** — low-severity cleanup.
+6. ~~**F-12, F-13, F-14, F-20, F-21, F-22**~~ — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules. **All closed** (F-12, F-21, F-22 by ADR-0018; F-13, F-14, F-20 by ADR-0010).
+7. ~~**F-15, F-16, F-18**~~ — dependency refresh + assetlinks fingerprint. **All closed** (F-15, F-16 by ADR-0010; F-18 by ADR-0019).
+8. **F-23–F-32** — low-severity cleanup. (F-23, F-25–F-32 closed; F-27, F-29, F-30, F-31 closed by ADR-0020. Only F-24 remains, partially mitigated `[~]`.)
 
 Each remediation should be its own atomic Conventional Commit (`fix(security): …`, `build: …`, `chore: …`), with security-labelled commits using the `[SECURITY]` prefix per `AGENTS.md`. Any security fix must also update or add an ADR in `docs/adr/`.
 
