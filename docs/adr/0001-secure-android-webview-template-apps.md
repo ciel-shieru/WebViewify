@@ -150,6 +150,7 @@ Process model:
 - Do not declare `android:process` on activities, services, receivers, or providers unless required.
 - If a future component in another process can instantiate WebView, call `WebView.setDataDirectorySuffix()` before any `android.webkit` use in that process.
 - In non-WebView processes, call `WebView.disableWebView()` at process startup to prevent accidental WebView initialization and data-directory conflicts.
+- The `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` call is the single explicit WebView-debugging gate: a debug build emits `setWebContentsDebuggingEnabled(true)`, a release build emits `setWebContentsDebuggingEnabled(false)`. The release posture is verifiable in CI via `WebViewDebuggingTest` (per [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md)). The two companion helpers `WebViewHardening.applyDataDirectorySuffix(suffix)` and `WebViewHardening.disableWebViewForNonWebViewProcess()` are documented as future-safety for a non-WebView process and are **not** invoked from the current single-process app's `Application.onCreate` (per ADR-0001's "no `sharedUserId`" invariant; calling them from a single-process app's `Application.onCreate` would be a no-op at best and would invite a future misuse that breaks the WebView).
 
 A single app should use one WebView profile unless there is a strong reason to create multiple isolated browsing profiles. If multiple browsing profiles are ever needed inside the same app, they must be explicit and per-purpose, not global.
 
@@ -496,8 +497,8 @@ Signing:
 - Use a separate upload signing key per generated app by default.
 - Store signing material only in CI secrets or a secure local keystore path ignored by Git.
 - Never commit keystores, passwords, or Play API credentials.
-- The generated `assetlinks.json` must use the release signing certificate fingerprint that the website will verify.
-- Debug builds use debug signing and must generate debug-only asset links separately if passkeys are tested against debug packages.
+- The generated `assetlinks.json` must use the release signing certificate fingerprint that the website will verify. The release-pipeline `finalizeAssetLinks<Slug>` Gradle task (per [ADR-0019](0019-real-signing-fingerprint-assetlinks-finalization.md)) reads the SHA-256 from the produced release APK via `apksigner verify --print-certs` (with a `keytool -printcert -jarfile` fallback) and writes a real-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/release/`. The task hard-fails on the placeholder fingerprint or a missing keystore. The placeholder (`00:00:00:00:...`) is retained as a generation-time sentinel so the gap is detectable at every audit point; the CI script `scripts/ci/build-release.sh` runs the task and asserts the produced file does not contain the `00:00:00:00` substring.
+- Debug builds use debug signing and must generate debug-only asset links separately if passkeys are tested against debug packages. The `finalizeAssetLinksDebug<Slug>` task (per ADR-0019) writes a debug-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/debug/`. The debug task is a soft-fail — it emits the placeholder fingerprint if the debug keystore is missing (a legitimate state on some CI runners) and logs a warning, because the debug `assetlinks.json` is for dev installs only and is not security-relevant.
 
 CI pipeline:
 
@@ -511,8 +512,9 @@ CI pipeline:
 8. Fail the build if any required E2E test, lint check, static check, or coverage gate is skipped, quarantined, or marked flaky without an explicit blocking issue.
 9. Build release APKs or AABs.
 10. Sign artifacts.
-11. Emit SBOM, artifact manifest, checksums, and `assetlinks.json` snippets.
-12. Upload artifacts to release storage through repository-owned release scripts.
+11. **Run `finalizeAssetLinks<Slug>` per generated app** (per ADR-0019) and assert the produced `assetlinks.json` does not contain the placeholder sentinel. The assertion is a `grep` for the `00:00:00:00` substring in `scripts/ci/build-release.sh`.
+12. Emit SBOM, artifact manifest, checksums, and `assetlinks.json` snippets.
+13. Upload artifacts to release storage through repository-owned release scripts.
 
 Coverage policy:
 

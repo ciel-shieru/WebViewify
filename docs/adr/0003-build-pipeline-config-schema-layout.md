@@ -222,17 +222,28 @@ exampleapp/assetlinks.json
 | Layout architecture (SwipeRefreshLayout, themes) | 3 | Low |
 | Plugin/Gradle generator (assetlinks, task registration) | 4 | Medium |
 | Permission mapping inconsistency | 1 | High |
-| Placeholder fingerprint in assetlinks | 1 | Medium |
+| Placeholder fingerprint in assetlinks | 0 (closed by ADR-0019 — `finalizeAssetLinks<Slug>` task + sentinel-gated CI script) | Medium → closed |
 
-The implementation deviates from ADR-0001 primarily in build pipeline automation, config schema extensions, and layout architecture. The most significant concerns are:
+The implementation deviates from ADR-0001 primarily in build pipeline automation, config schema extensions, and layout architecture. The most significant remaining concerns are:
 
-1. **Missing config validation** for wildcard hosts, push notification permissions, and passkey certificates
-2. **Placeholder fingerprint** in assetlinks generation instead of real signing certificate fingerprints
-3. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
-4. **APK renaming** changes artifact layout from ADR-0001 specification
+1. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
+2. **APK renaming** changes artifact layout from ADR-0001 specification
+
+### Build-pipeline `finalizeAssetLinks<Slug>` step (per ADR-0019)
+
+Downstream of `assembleRelease`, the per-slug `finalizeAssetLinks<Slug>` Gradle task (registered by `WebViewifyPlugin.registerFinalizeAssetLinksTasks`) does the following:
+
+1. Locate the produced release APK at `generated/<slug>/build/outputs/apk/release/`.
+2. Read the signing-cert SHA-256 from the APK via `apksigner verify --print-certs` (with a `keytool -printcert -jarfile` fallback) — both are pinned in the toolchain (build-tools 37.0.0 per ADR-0008, Temurin 21 per ADR-0010).
+3. Hard-fail if the release APK is missing, the fingerprint is not extractable, or the computed fingerprint matches the `PLACEHOLDER_FINGERPRINT` sentinel.
+4. Write a real-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/release/assetlinks.json`.
+
+The CI script `scripts/ci/build-release.sh` runs the task and asserts the produced file does not contain the `00:00:00:00` sentinel substring. Together with ADR-0017's `validatePasskeysCertAvailable` validator, this guarantees a passkey-enabled release cannot ship with the placeholder. The debug-build `finalizeAssetLinksDebug<Slug>` task is a soft-fail (placeholder acceptable for dev installs) and writes to `build/assetlinks/debug/`.
 
 ## References
 
 - ADR-0001: Secure Lightweight Android WebView Template Apps
+- [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md): Honor Config Flags End-to-End and Complete ConfigValidator (F-19's `validatePasskeysCertAvailable` is the validation-time half paired with ADR-0019's runtime half)
+- [ADR-0019](0019-real-signing-fingerprint-assetlinks-finalization.md): Real Signing-Fingerprint `assetlinks.json` Finalization (closes F-18; `finalizeAssetLinks<Slug>` task + sentinel-gated CI script)
 - Gradle Plugin Development Guide: https://docs.gradle.org/current/userguide/plugin_plugin_extension_reference.html
 - Android Manifest Documentation: https://developer.android.com/guide/topics/manifest/manifest-inblock-xml

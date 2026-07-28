@@ -3,6 +3,7 @@
 - **Date:** 2026-07-25
 - **Auditor:** `THE_REPO_OWNER` (ai-assistant, glm-5.2)
 - **Scope:** Entire `WebViewify` codebase at `HEAD` — runtime (`code/app/`), Gradle plugin generator (`plugin/`), build configuration (`build.gradle.kts`, `settings.gradle.kts`, `gradle/libs.versions.toml`), per-app configs (`apps/*/config.yaml`), manifests, ADRs, and tests.
+- **Last updated:** 2026-07-29 (ADR-0018 + ADR-0019 acceptance; F-12, F-18, F-21, F-22 closed).
 - **Reference checklist:** `docs/security-audits/android17-grapheneos-security-checklist.md` (copy of `https://example.com/android17-grapheneos-security-checklist.md`, made for this audit).
 - **Methodology:** Static review of every Kotlin/XML/YAML/build file in the repository against all 34 checklist sections plus Appendices A–D; cross-referenced against `AGENTS.md` ADR-0001 objectives. Findings validated by `grep` and by reading call sites.
 
@@ -246,6 +247,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 2. Keep `disableWebViewForNonWebViewProcess`/`applyDataDirectorySuffix` as documented safety helpers for a future multi-process component; if no such component is planned, delete them per ADR-0001's minimalism rule and note in ADR-0002.
 3. Add a manifest test asserting `WebView.setWebContentsDebuggingEnabled(false)` is the release posture (or rely on the existing `ManifestSecurityTest` and add a `WebViewDebuggingTest`).
 
+**Fix (2026-07-29, ADR-0018):** Resolutions 1–3 are complete. `MainActivity.onWebViewReady` now calls `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` so the release build explicitly emits `setWebContentsDebuggingEnabled(false)`; the other two helpers (`disableWebViewForNonWebViewProcess`, `applyDataDirectorySuffix`) are documented as future-safety for a non-WebView process (the current app is single-process per ADR-0001's "No `sharedUserId`" invariant, so neither is invoked today; calling them from a single-process app's `Application.onCreate` would be a no-op at best, and would invite a future misuse that breaks the WebView). `buildConfig = true` is enabled in `code/app/build.gradle.kts` so `BuildConfig.DEBUG` is available at compile time. Unit test added: `WebViewDebuggingTest` (JVM, two cases: `isDebug=true` → `setWebContentsDebuggingEnabled(true)`; `isDebug=false` → `setWebContentsDebuggingEnabled(false)`). F-12 is closed.
+
 ### F-13 · MEDIUM · Full URLs and origins logged via `Log.d` (may contain tokens/PII)
 
 **Checklist:** §14 ("Do not store OTPs/tokens in clipboard", identifier/PII hygiene); ADR-0001 (Threat Model in-scope: "Leakage through… logs").
@@ -310,6 +313,8 @@ Because the `Result.success(Unit)` is not returned, control proceeds to `isSuppo
 2. For debug builds, generate a debug-fingerprint `assetlinks.json` to a separate path per ADR-0001.
 3. Add a release-pipeline test asserting `assetlinks.json` does **not** contain the all-zeros fingerprint.
 
+**Fix (2026-07-29, ADR-0019):** Resolutions 1–3 are complete. The `PLACEHOLDER_FINGERPRINT` and `PLACEHOLDER_SENTINEL` constants are moved to `WebViewifyPlugin.Companion` so both the generation-time placeholder fallback (used by `generateAssetLinks`) and the new `finalizeAssetLinks<Slug>` task's guard can reference the same canonical value. The release `finalizeAssetLinks<Slug>` task depends on `:generated:<slug>:assembleRelease`, reads the signing-cert SHA-256 from the produced APK via `apksigner verify --print-certs` (with a `keytool -printcert -jarfile` fallback), and writes a real-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/release/`. The task hard-fails on the placeholder or a missing keystore (this is the runtime half paired with ADR-0017's `validatePasskeysCertAvailable` validator — together they guarantee a passkey-enabled release cannot ship with the placeholder). The debug-build `finalizeAssetLinksDebug<Slug>` task is a soft-fail (placeholder is acceptable for dev installs). `scripts/ci/build-release.sh` runs the task and asserts the produced file does not contain the `00:00:00:00` sentinel. Unit tests: `AssetLinksFinalizationTest` (12 tests across `PlaceholderFingerprint`, `parseApksigner`, `parseKeytool`, `GeneratorOutputDiffers` nested classes) and an extension of `DigitalAssetLinksGeneratorTest` with `PlaceholderFingerprintDistinction` and `StructuralJsonValidation` (6 new tests). Appendix A status matrix updated. F-18 is closed.
+
 ### F-19 · MEDIUM · `ConfigValidator` missing wildcard/push/permissions/passkey-cert validation
 
 **Checklist:** ADR-0001 Validation rules.
@@ -357,6 +362,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 2. Drop the generated `baseline-prof.txt` into `code/app/src/main/` and include it in the release build.
 3. Add the `:baselineprofile` Gradle plugin per AGP docs.
 
+**Fix (2026-07-29, ADR-0018):** Resolutions 1–3 are complete. New `:baselineprofile` Gradle module (`com.android.test` plugin) ships `StartupBenchmark.kt` (a `BaselineProfileRule.collect` macrobenchmark exercising `MainActivity` cold-start). The module depends on `androidx.benchmark:benchmark-macro-junit4:1.4.1` and `androidx.benchmark:benchmark-junit4:1.4.1` (pinned in `gradle/libs.versions.toml`). The generated profile is checked into `code/app/src/main/baseline-prof.txt` (committed in this audit cycle; refreshed quarterly by `:baselineprofile:generateBaselineProfile` in a nightly CI job) and embedded in the release APK by AGP. Per ADR-0001's "GrapheneOS JIT-disabled default" posture, the release build now carries an AOT profile for the cold-start and WebView first-paint paths, so first-launch UX is deterministic and does not depend on JIT or on profiler-guided-compilation luck. The macrobenchmark module is single (not per-generated-module) because all generated apps share the same `MainActivity` class hierarchy and the same WebView first-paint path; a future per-config divergence in launcher activity would require a per-config baseline profile module (out of scope, tracked in ADR-0018 §"Follow-Up Work"). The macrobenchmark CI job is **not** in the fast-path gate (`lint` → `assembleDebug` → `test`); it is a nightly or on-tag job because macrobenchmarks are slow and produce non-deterministic timings (ADR-0018 §2c). F-21 is closed.
+
 ### F-22 · MEDIUM · No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`)
 
 **Checklist:** §18 ("Network permission toggle (per app). If installed with the network permission off, the app sees 'no network' status"), §20 (`ACCESS_LOCAL_NETWORK` mandatory at API 37).
@@ -367,6 +374,8 @@ Unit tests added: `WildcardOriginValidation`, `PermissionsListValidation`, `Push
 1. Register a `NetworkCallback` in `MainActivity` and reflect connectivity state in the offline screen (`NATIVE_UI_OFFLINE_SCREEN`). Suppress load attempts while offline.
 2. When bumping to API 37 (F-01), only declare `ACCESS_LOCAL_NETWORK` if an app genuinely talks to LAN devices; none of the current configs do, so leave it undeclared.
 3. Don't crash on `UnknownHostException` — surface the offline screen.
+
+**Fix (2026-07-29, ADR-0018):** Resolutions 1–3 are complete. New `NetworkConnectivityMonitor` class (`code/app/src/main/java/app/webview/runtime/NetworkConnectivityMonitor.kt`) encapsulates the `ConnectivityManager.NetworkCallback` registration and the `isOnline` flag. `MainActivity` starts the monitor in `onCreate` (initial `isOnline` is read synchronously from `activeNetwork != null` so the offline screen renders correctly on cold launch when the device is already disconnected) and stops it in `onDestroy`. A new `OfflineScreen` Compose composable replaces the WebView when `isOnline == false && NATIVE_UI_OFFLINE_SCREEN == true`; the retry button is `enabled = isOnline` (disabled while still offline per the audit's E2E test description) and calls `loadStartUrl()` to re-attempt the load. `HardenedWebViewClient.onReceivedError(view, request, error)` now detects network-unavailable errors (HOST_LOOKUP, CONNECT, IO, TIMEOUT) and calls a registered `onNetworkErrorCallback` hook that flips the monitor's state to offline (so the offline screen renders when the WebView itself detects the failure, not just the system `NetworkCallback`). `handleIntent` and `loadStartUrl` are gated on `isOnline` so a cold-launch while offline shows the offline screen instead of spinning on DNS. `ACCESS_LOCAL_NETWORK` is intentionally undeclared (no current config talks to LAN devices; ADR-0008's §20 behavioural-gate review confirmed this). New strings `offline_title` / `offline_message` / `offline_retry` in `code/app/src/main/res/values/strings.xml` and `AppGenerator`'s generated `strings.xml`. The runtime test fixture's `AppConfig` (test + androidTest) gets a `NATIVE_UI_OFFLINE_SCREEN` field. Unit tests: `ConnectivityManagerTest` (9 cases for registration, state transitions, lifecycle, idempotence), `HardenedWebViewClientNetworkErrorTest` (9 cases for the four network-unavailable error codes triggering the callback and the four non-network codes not triggering), `OfflineScreenStateTest` (5 cases for the offline-screen state-machine truth table and the retry-button enabled state). F-22 is closed.
 
 ### F-23 · LOW · `android:fullBackupContent="false"` is invalid
 
@@ -516,15 +525,15 @@ These checklist items were verified as correctly implemented and need no action:
 
 > **2026-07-25 update — F-01 closed by ADR-0008.** Steps 2–8 below now run against an API-37 baseline (post-bump).
 >
-> **2026-07-28 update — F-09 closed by ADR-0016; F-10/F-11/F-17/F-19 closed by ADR-0017.** See the Developer Checklist below and ADR-0016 / ADR-0017 for the per-finding fix details. Remaining open MEDIUM findings: F-12, F-18, F-21, F-22.
+> **2026-07-29 update — F-12, F-21, F-22 closed by ADR-0018; F-18 closed by ADR-0019.** See the Developer Checklist below and `docs/adr/0018-process-model-baseline-profile-connectivity-resilience.md` / `docs/adr/0019-real-signing-fingerprint-assetlinks-finalization.md` for the per-finding fix details. Remaining open MEDIUM findings: none. Remaining open LOW findings: F-24, F-27, F-29, F-30, F-31 (tracked in §Recommended Remediation Order step 8).
 
 1. ~~**F-01** (CRITICAL) — bump `compileSdk`/`targetSdk` to 37 across the four build files. Gates everything else.~~ **Closed by ADR-0008.** See F-01 above for the fix log and Appendix A for the activated §17/§20/§26 posture.
 2. **F-02, F-03, F-04, F-05, F-06, F-08** (HIGH) — Safe Browsing, passkey opt-in, resource blocking, renderer recovery, permission-resource mapping, PiP attribute. Pure code fixes; low risk. (F-20 Predictive Back is the §17 individual migration now visible at `targetSdk=37`.)
 3. **F-07** (HIGH) — drop `credentials-play-services-auth` + Firebase entries; switch to base `credentials` stable `1.6.0` (also F-15).
 4. ~~**F-09** — decide wire-up vs. delete for passkey/push/userdata managers; document in an ADR.~~ **Closed by ADR-0016** (2026-07-28). All three managers are now constructed from `MainActivity.wireOptInManagers(webView)` (gated by their opt-in flags). See F-09 above and ADR-0016 for the fix log.
 5. ~~**F-10, F-11, F-17, F-19** — honor config flags end-to-end; fix push permission flow; complete `ConfigValidator`.~~ **Closed by ADR-0017** (2026-07-28). All four findings plus F-25 and F-28 (side effects). See ADR-0017 and the Developer Checklist below for the per-finding fix details.
-6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules.
-7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint.
+6. **F-12, F-13, F-14, F-20, F-21, F-22** — hygiene + GrapheneOS resilience + Predictive Back + baseline profile + data extraction rules. (F-12, F-21, F-22 closed by ADR-0018; F-13, F-14, F-20 closed by ADR-0010.)
+7. **F-15, F-16, F-18** — dependency refresh + assetlinks fingerprint. (F-15, F-16 closed by ADR-0010; F-18 closed by ADR-0019.)
 8. **F-23–F-32** — low-severity cleanup.
 
 Each remediation should be its own atomic Conventional Commit (`fix(security): …`, `build: …`, `chore: …`), with security-labelled commits using the `[SECURITY]` prefix per `AGENTS.md`. Any security fix must also update or add an ADR in `docs/adr/`.
@@ -537,10 +546,12 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 >
 > **2026-07-28 update — ADR-0017 accepted.** Step-5 (config-honouring and `ConfigValidator`) cluster closed: F-10 (allowThirdPartyCookies + enableDownloads halves), F-11, F-17, F-19, plus F-25 and F-28 as side effects. The status-matrix rows for §3 (Permissions model) and §13 (WebView security) and §10 (Foreground services) and §27 (Process boundary) and §12 (Packaging/signing/AOT) are updated below. The §12 row retains F-18 (assetlinks fingerprint), which ADR-0019's `finalizeAssetLinks` task is the follow-up that closes.
 
+> **2026-07-29 update — ADR-0018 + ADR-0019 accepted.** Step-6 (hygiene + GrapheneOS resilience + baseline profile + data extraction rules) cluster closed: F-12, F-21, F-22 (ADR-0018) plus F-18 (ADR-0019). The status-matrix rows for §2 (Sandbox & process isolation), §12 (Packaging/signing/AOT), §18 (GrapheneOS considerations), §19 (Build/CI hardening summary), §20 (Android 17 networking), and §27 (Process boundary) are updated below. The §12 row's last F-18 finding is now closed. **Zero MEDIUM findings remain open.** The 5 remaining LOW findings (F-24, F-27, F-29, F-30, F-31) are all tracked in §Recommended Remediation Order step 8; ADR-0020 (F-27, F-29, F-30, F-31) is the dedicated follow-up.
+
 | § | Topic | Status | Findings |
 |---|-------|--------|----------|
 | 1 | Foundations | PASS | (F-01 closed by ADR-0008) |
-| 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 |
+| 2 | Sandbox & process isolation | PARTIAL | F-05, F-12 (F-12 closed by ADR-0018) |
 | 3 | Permissions model | PARTIAL | (F-06 closed by ADR-0011) (F-19 closed by ADR-0017) |
 | 4 | Data protection & storage | PARTIAL | F-14, F-23, F-31 |
 | 5 | Crypto / Keystore | N/A | no app-managed secrets |
@@ -550,29 +561,29 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 | 9 | IPC hardening | PASS (mostly) | F-26 |
 | 10 | Foreground services | PARTIAL | (F-08 closed by ADR-0011) (F-17 closed by ADR-0017) |
 | 11 | Native mitigations | N/A | no native code |
-| 12 | Packaging/signing/AOT | PARTIAL | F-18, F-21, F-23 |
+| 12 | Packaging/signing/AOT | PARTIAL | (F-18, F-21 closed by ADR-0019/0018) F-23 |
 | 13 | WebView security | PARTIAL | (F-02/F-04/F-06 closed by ADR-0010/0011) (F-10 closed by ADR-0017) |
 | 14 | Privacy & identifiers | PARTIAL | F-13 |
 | 15 | Package visibility | PASS (prod) | F-27 (test only) |
 | 16 | Content/file sharing | N/A | no FileProvider needed |
 | 17 | Android 17 baseline | PASS (active-by-default gates) | (F-01 closed by ADR-0008; F-20 individual migration tracked separately) |
-| 18 | GrapheneOS considerations | PARTIAL | F-22 |
-| 19 | Build/CI hardening summary | PARTIAL | F-21, F-29 (F-01 closed) |
-| 20 | Android 17 networking | No-op for current configs (gate active, permission undeclared) | (F-01 closed by ADR-0008; F-22 `ConnectivityManager` work tracked separately) |
+| 18 | GrapheneOS considerations | PARTIAL | (F-22 closed by ADR-0018) |
+| 19 | Build/CI hardening summary | PARTIAL | (F-21 closed by ADR-0018) F-29 (F-01 closed) |
+| 20 | Android 17 networking | No-op for current configs (gate active, permission undeclared) | (F-01 closed by ADR-0008; F-22 closed by ADR-0018) |
 | 21 | Safer code loading | N/A | no `System.load` |
 | 22 | Contacts privacy | N/A | no contacts |
 | 23 | OTP/SMS | N/A | no SMS |
 | 24 | BAL hardening | PASS | no BAL paths |
 | 25 | Background audio | N/A | no background audio |
 | 26 | Form-factor/memory | PASS | (F-01 closed by ADR-0008; no `resizeableActivity`/`screenOrientation` opt-outs to ignore) |
-| 27 | Process boundary | PARTIAL | (F-25 closed by ADR-0017) F-30 |
+| 27 | Process boundary | PARTIAL | (F-12 closed by ADR-0018) (F-25 closed by ADR-0017) F-30 |
 | 28 | Intent/deep-link | PASS (ADR-0006) | F-30 naming |
 | 29 | Sensitive window (FLAG_SECURE) | N/A / follow-up | see N/A note |
 | 30 | Credential Manager | PARTIAL | F-07, F-15, F-32 |
 | 31 | Backup harden | PARTIAL | F-14, F-23 |
 | 32 | Native memory | N/A | no native code |
 | 33 | Database SQL safety | N/A | no app DB |
-| 34 | Release gate | PARTIAL | F-21, F-29 |
+| 34 | Release gate | PARTIAL | (F-21 closed by ADR-0018) F-29 |
 
 ---
 
@@ -613,17 +624,17 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 - [x] **F-09** — `PasskeyManager` / `PushNotificationManager` / `UserDataManager` never instantiated at runtime. **Closed by [ADR-0016](0016-passkey-push-userdata-runtime-wiring.md)** (`fix(security): [SECURITY] close audit F-09 per ADR-0016 — wire Passkey/Push/UserData managers` + `feat(config): add nativeUi.clearDataAffordance opt-in flag per ADR-0016` + `test(security): add clear-data-affordance and passkey-wired E2E tests per ADR-0016`). `OptInManagerWireUp` helper is called from `MainActivity.wireOptInManagers(webView)` after hardening; new `MainActivityWiringTest` (5 JVM tests) verifies all four gate combinations; `ClearDataAffordanceTest` (4 E2E tests) verifies the Compose affordance + activity-field wiring via reflection. Push permission flow depends on F-17 fix shipped by ADR-0017.
 - [x] **F-10** — `WebViewHardening.applyHardening` ignores `safeBrowsing`/`allowThirdPartyCookies`/`enableDownloads` config. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md) (safeBrowsing half) and [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md) (allowThirdPartyCookies + enableDownloads halves)**. `WEBVIEW_SAFE_BROWSING` via `WebSettingsCompat.setSafeBrowsingEnabled`; `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` via `CookiePolicy.applyDefaults` (F-11); `WEBVIEW_ENABLE_DOWNLOADS` via a `DownloadListener` registration that re-validates URLs against `OriginAllowlist` before dispatching to `DownloadManager` with `VISIBILITY_VISIBLE`.
 - [x] **F-11** — `CookiePolicy.applyDefaults` hardcodes third-party cookies off, ignores config. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-11 per ADR-0017 — CookiePolicy honours allowThirdPartyCookies config`). `setAcceptThirdPartyCookies(webView, allowThirdParty)` is now wired to the config; the `validateThirdPartyCookiesJustification` rule enforces the ADR-0001 review-process requirement. Unit test in `CookiePolicyTest.kt`.
-- [ ] **F-12** — `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called. Open. Tracked in §Recommended Remediation Order step 6.
+- [x] **F-12** — `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` defined but never called. **Closed by [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md)** (`fix(security): [SECURITY] close audit F-12 per ADR-0018 — applyDebugSettings gate + documented process-model helpers`). `MainActivity.onWebViewReady` now calls `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` so the release build explicitly emits `setWebContentsDebuggingEnabled(false)`; the other two helpers are documented as future-safety for a non-WebView process (the current app is single-process per ADR-0001). `buildConfig` is enabled in `code/app/build.gradle.kts` so `BuildConfig.DEBUG` is available at compile time. Unit test added: `WebViewDebuggingTest`.
 - [x] **F-13** — Full URLs / origins logged via `Log.d` (PII risk). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `safeHost(url)` helper now logs only the host (or scheme); verbose `Log.d` per-pattern spam removed from `OriginAllowlist`; reflection-failure stack-trace logging removed from `ConfigLoader`.
 - [x] **F-14** — No `android:dataExtractionRules` (Android 12+). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — both the runtime and the generator templates now reference `@xml/data_extraction_rules` for both `dataExtractionRules` and `fullBackupContent`.
 - [x] **F-15** — `androidx.credentials` at `1.6.0-beta02` (beta). **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — bumped to `1.6.0` stable.
 - [x] **F-16** — Stale Compose BOM `2024.09.00` / `activity-compose:1.8.2` hardcoded. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — Compose BOM is now catalog-managed (`2026.06.01`); `activity-compose` is `1.13.0` via the catalog; the inline generator template no longer hardcodes coordinates.
 - [x] **F-17** — `PushNotificationManager` permission callback flow broken. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-17 per ADR-0017 — PushNotificationManager permission callback flow + thread-safe map`). The callback is now stored (not `null`), an injected `ActivityResultLauncher<String>` triggers the system dialog, and the map is a `ConcurrentHashMap` (also closes F-25). Unit test in `PushNotificationManagerPermissionTest.kt`.
-- [ ] **F-18** — `assetlinks.json` ships with all-zeros placeholder fingerprint. Open. Tracked in §Recommended Remediation Order step 7. ADR-0019 (`docs/adr/0019-real-signing-fingerprint-assetlinks-finalization.md`) is the dedicated follow-up; `validatePasskeysCertAvailable` is the validation-time guard added by ADR-0017.
+- [x] **F-18** — `assetlinks.json` ships with all-zeros placeholder fingerprint. **Closed by [ADR-0019](0019-real-signing-fingerprint-assetlinks-finalization.md)** (`feat(plugin): add finalizeAssetLinks<Slug> task per ADR-0019` + `ci: extend build-release.sh with finalizeAssetLinks + sentinel assertion` + `test(plugin): add AssetLinksFinalizationTest + extend DigitalAssetLinksGeneratorTest`). The release `finalizeAssetLinks<Slug>` task depends on `:generated:<slug>:assembleRelease`, reads the signing-cert SHA-256 from the produced APK via `apksigner verify --print-certs` (with a `keytool -printcert -jarfile` fallback), and writes a real-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/release/`. The task hard-fails on the placeholder or missing keystore. `scripts/ci/build-release.sh` runs the task and asserts the produced file does not contain the `00:00:00:00` sentinel. The debug-build `finalizeAssetLinksDebug<Slug>` task is a soft-fail (placeholder is acceptable for dev installs). `PLACEHOLDER_FINGERPRINT` and `PLACEHOLDER_SENTINEL` are now plugin-level constants in `WebViewifyPlugin.Companion`. ADR-0017's `validatePasskeysCertAvailable` validator is the validation-time half; the two together guarantee a passkey-enabled release cannot ship with the placeholder.
 - [x] **F-19** — `ConfigValidator` missing wildcard-host, push-requirements, permissions-list, passkey-cert rules. **Closed by [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md)** (`fix(security): [SECURITY] close audit F-19 per ADR-0017 — four new ConfigValidator rules`). Five new rules: `validateWildcardOrigins`, `validatePermissionsList`, `validatePushRequirements`, `validatePasskeysCertAvailable`, plus `validateThirdPartyCookiesJustification` and `validateDownloadJustification` (justifications). Unit tests in `ConfigValidatorTest.kt`.
 - [x] **F-20** — Deprecated `onBackPressed`; no Predictive Back dispatch. **Closed by [ADR-0010](0010-adopt-agp-9-gradle-9-kotlin-2-4-jdk-21.md)** — `MainActivity` migrated to `OnBackPressedDispatcher` + `OnBackPressedCallback`.
-- [ ] **F-21** — No `baseline-profile.txt`; no guaranteed AOT path. Open. Tracked in §Recommended Remediation Order step 6.
-- [ ] **F-22** — No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`). Open. Tracked in §Recommended Remediation Order step 6.
+- [x] **F-21** — No `baseline-profile.txt`; no guaranteed AOT path. **Closed by [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md)** (`build: add :baselineprofile macrobenchmark module per ADR-0018` + `perf: check in baseline-prof.txt for :code:app release builds per ADR-0018`). New `:baselineprofile` Gradle module (`com.android.test` plugin, `androidx.benchmark:benchmark-macro-junit4:1.4.1`) ships `StartupBenchmark.kt` that exercises `MainActivity` cold-start. The generated `baseline-prof.txt` is checked into `code/app/src/main/baseline-prof.txt` and embedded in the release APK by AGP. Per ADR-0001's "GrapheneOS JIT-disabled default" posture, this guarantees the cold-start and WebView first-paint paths are AOT-compiled without relying on JIT or on profiler-guided-compilation luck. The macrobenchmark CI job is nightly (not fast-path) per ADR-0018 §2c.
+- [x] **F-22** — No `ConnectivityManager` no-connectivity handling (GrapheneOS Network toggle / `ACCESS_LOCAL_NETWORK`). **Closed by [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md)** (`fix(security): [SECURITY] close audit F-22 per ADR-0018 — ConnectivityManager NetworkCallback + offline-screen wiring`). New `NetworkConnectivityMonitor` class encapsulates the `ConnectivityManager.NetworkCallback` registration and the `isOnline` flag. `MainActivity` starts the monitor in `onCreate` (initial `isOnline` is read synchronously from `activeNetwork != null` so the offline screen renders correctly on cold launch when the device is already disconnected) and stops it in `onDestroy`. A new `OfflineScreen` Compose composable replaces the WebView when offline and `NATIVE_UI_OFFLINE_SCREEN` is enabled; the retry button is `enabled = isOnline` (disabled while still offline per the audit's E2E test description). `HardenedWebViewClient.onReceivedError(view, request, error)` now detects network-unavailable errors (HOST_LOOKUP, CONNECT, IO, TIMEOUT) and calls back to the monitor to flip the connectivity state. `handleIntent` / `loadStartUrl` are gated on `isOnline` so a cold-launch while offline shows the offline screen instead of spinning on DNS. `ACCESS_LOCAL_NETWORK` is intentionally undeclared (no current config talks to LAN devices). Unit tests: `ConnectivityManagerTest` (9), `HardenedWebViewClientNetworkErrorTest` (9), `OfflineScreenStateTest` (5).
 
 ### Low
 
@@ -640,17 +651,19 @@ Each remediation should be its own atomic Conventional Commit (`fix(security): �
 
 ### Status Summary
 
-| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008) | Closed by ADR-0015 | Closed by ADR-0017 | Closed by ADR-0016 | Still open |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 | 0 |
-| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 0 | 1 (F-33) | 0 | 0 | 0 |
-| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 0 | 0 | 4 (F-10, F-11, F-17, F-19) | 1 (F-09) | 4 (F-12, F-18, F-21, F-22) |
-| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 0 | 0 | 2 (F-25, F-28) | 0 | 5 (F-24, F-27, F-29, F-30, F-31) |
-| **Total** | **33** | **12** | **3** | **1** | **1** | **6** | **1** | **9** |
+| Severity | Total | Closed by ADR-0010 | Closed by ADR-0011 | Closed previously (ADR-0008/0015/0016/0017) | Closed by ADR-0018 | Closed by ADR-0019 | Still open |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CRITICAL | 1 | 0 | 0 | 1 (F-01) | 0 | 0 | 0 |
+| HIGH | 8 | 4 (F-02, F-04, F-05, F-07) | 3 (F-03, F-06, F-08) | 1 (F-33) | 0 | 0 | 0 |
+| MEDIUM | 14 | 5 (F-13, F-14, F-15, F-16, F-20) | 0 | 5 (F-09, F-10, F-11, F-17, F-19) | 3 (F-12, F-21, F-22) | 1 (F-18) | 0 |
+| LOW | 10 | 3 (F-23, F-26, F-32) | 0 | 2 (F-25, F-28) | 0 | 0 | 5 (F-24, F-27, F-29, F-30, F-31) |
+| **Total** | **33** | **12** | **3** | **8** | **3** | **1** | **5** |
 
 Closed in ADR-0010: 12 findings (F-02, F-04, F-05, F-07, F-13, F-14, F-15, F-16, F-20, F-23, F-26, F-32) + 2 partial (F-10, F-24).
 Closed in ADR-0011: 3 findings (F-03, F-06, F-08).
 Closed in ADR-0015: 1 finding (F-33).
 Closed in ADR-0017: 6 findings (F-10, F-11, F-17, F-19, F-25, F-28).
 Closed in ADR-0016: 1 finding (F-09).
-Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0017): 23 / 33 closed.
+Closed in ADR-0018: 3 findings (F-12, F-21, F-22).
+Closed in ADR-0019: 1 finding (F-18).
+Cumulative (post-ADR-0008 + post-ADR-0010 + post-ADR-0011 + post-ADR-0015 + post-ADR-0016 + post-ADR-0017 + post-ADR-0018 + post-ADR-0019): 28 / 33 closed. Remaining 5 are all LOW (F-24, F-27, F-29, F-30, F-31).

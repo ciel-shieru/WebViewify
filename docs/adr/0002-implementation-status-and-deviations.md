@@ -156,6 +156,18 @@ The ADR requires no Set-Cookie rewriting. The implementation adds:
 > - **Validation** (`plugin/.../ConfigValidator.kt`): `validateThirdPartyCookiesJustification` enforces the non-empty, non-sentinel justification.
 > - **Runtime** (`code/app/src/main/java/app/webview/cookie/CookiePolicy.kt`): `applyDefaults()` reads the config and passes it to `setAcceptThirdPartyCookies`.
 
+## Process Model (per ADR-0018)
+
+Per ADR-0001's "no `sharedUserId` — each app is single-process" invariant, the current WebViewify runtime is a single-process app. The process-model contract for a future multi-process component (a background `Service`, a work-manager `WorkRequest`, a `JobIntentService`) is documented in `code/app/src/main/java/app/webview/WebViewHardening.kt`:
+
+- `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` is the single explicit WebView-debugging gate, called from `MainActivity.onWebViewReady`. A debug build emits `setWebContentsDebuggingEnabled(true)`; a release build emits `setWebContentsDebuggingEnabled(false)`. `BuildConfig.DEBUG` is compile-time-evaluated, so R8 dead-code-eliminates the unused branch in release (per ADR-0001's `isMinifyEnabled=true` release posture). The release posture is verifiable in CI via `code/app/src/test/java/app/webview/security/WebViewDebuggingTest.kt` (F-12 per [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md)).
+
+- `WebViewHardening.applyDataDirectorySuffix(suffix)` and `WebViewHardening.disableWebViewForNonWebViewProcess()` are **documented future-safety helpers** for a non-WebView process. They are **not** invoked from the current single-process app's `Application.onCreate`:
+  - `applyDataDirectorySuffix(suffix)` would be called from `Application.onCreate` (or before any `android.webkit` use) in a process that is not the WebView process, to give that process its own isolated WebView data directory.
+  - `disableWebViewForNonWebViewProcess()` would be called from `Application.onCreate` in a process that is not the WebView process, to prevent accidental WebView initialization and data-directory conflicts.
+  - Calling either from the current WebView process's `Application.onCreate` would be a no-op (the single process *is* the WebView process) and would invite a future misuse (e.g. calling `WebView.disableWebView()` in the WebView-process `Application.onCreate` by mistake, which would break the WebView entirely).
+  - If a future ADR introduces a second process **and** does not call one of these helpers, that is a bug in the future ADR, not a residual F-12 gap — F-12's scope is *"the helpers exist but are not documented / not gated correctly"*, not *"all future processes must use them"*.
+
 ## Implementation Deviations and Security Gaps
 
 ### 1. Missing Config Validation Rules (F-19, F-28)
@@ -222,17 +234,21 @@ The ADR requires:
 - "If a future component in another process can instantiate WebView, call `WebView.setDataDirectorySuffix()` before any `android.webkit` use in that process."
 - "In non-WebView processes, call `WebView.disableWebView()` at process startup."
 
-Both methods exist but are never invoked from `MainActivity` or elsewhere.
+Both methods exist and are now documented as future-safety helpers for a non-WebView process. They are **not** invoked from `MainActivity` or elsewhere today because the current app is single-process per ADR-0001. See the §"Process Model" block above for the full documentation.
 
 **File**: `code/app/src/main/java/app/webview/WebViewHardening.kt` (lines 37-49)
+
+> **Update (2026-07-29, ADR-0018):** `WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)` is now invoked from `MainActivity.onWebViewReady`; the other two helpers (`applyDataDirectorySuffix`, `disableWebViewForNonWebViewProcess`) are documented as future-safety per the §"Process Model" block. F-12 (audit) is closed by ADR-0018.
 
 ### 8. Placeholder Fingerprint in Asset Links
 
 The ADR requires: "The generated `assetlinks.json` must use the release signing certificate fingerprint that the website will verify."
 
-The implementation's `DigitalAssetLinksGenerator` uses a hardcoded placeholder fingerprint `"00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"`.
+The implementation's `DigitalAssetLinksGenerator` was using a hardcoded placeholder fingerprint `"00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"`.
 
-**File**: `plugin/src/main/java/app/webview/generator/WebViewifyPlugin.kt` (line 143)
+**File**: `plugin/src/main/java/app/webview/generator/WebViewifyPlugin.kt` (was line 143; now `WebViewifyPlugin.Companion.PLACEHOLDER_FINGERPRINT`)
+
+> **Update (2026-07-29, ADR-0019):** The `PLACEHOLDER_FINGERPRINT` constant is now a plugin-level companion-object val referenced by both the generation-time `generateAssetLinks` placeholder fallback and the new `finalizeAssetLinks<Slug>` task's guard. The release `finalizeAssetLinks<Slug>` task depends on `:generated:<slug>:assembleRelease`, reads the signing-cert SHA-256 from the produced APK via `apksigner verify --print-certs` (with a `keytool -printcert -jarfile` fallback), and writes a real-fingerprint `assetlinks.json` to `generated/<slug>/build/assetlinks/release/`. The task hard-fails on the placeholder or a missing keystore. The debug `finalizeAssetLinksDebug<Slug>` task is a soft-fail (placeholder acceptable for dev installs). `scripts/ci/build-release.sh` runs the task and asserts the produced file does not contain the `00:00:00:00` sentinel. F-18 (audit) is closed by ADR-0019.
 
 ### 9. Logging of Sensitive Data (Security Concern)
 
@@ -266,21 +282,22 @@ The codebase does not contain any JS bridge code, but there is no lint rule or r
 | Incomplete push notification flow | 0 (closed by ADR-0017 F-17) | Medium → closed |
 | No automated JS bridge verification | 1 | Low |
 | HTTP error handling gap | 1 | Low |
-| Placeholder fingerprint in assetlinks | 1 | Medium |
-| `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` never called | 1 | Medium |
+| Placeholder fingerprint in assetlinks | 0 (closed by ADR-0019 F-18; `finalizeAssetLinks<Slug>` task + sentinel-gated CI script) | Medium → closed |
+| `applyDebugSettings` / `setDataDirectorySuffix` / `disableWebView` never called | 0 (closed by ADR-0018 F-12; the two kept helpers are documented as future-safety per §"Process Model") | Medium → closed |
 | `WEBVIEW_ENABLE_DOWNLOADS` config not honoured (downloads silently blocked) | 0 (closed by ADR-0017 F-10) | Medium → closed |
 | `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` config not honoured (hardcoded off) | 0 (closed by ADR-0017 F-11) | Medium → closed |
 | `permissionCallbacks` non-thread-safe | 0 (closed by ADR-0017 F-25) | Low → closed |
 
-The implementation is largely aligned with ADR-0001 requirements. ADR-0017 closed the four step-5 config-honouring findings (F-10, F-11, F-17, F-19) plus F-25 and F-28 as side effects. The most significant remaining concerns are:
+The implementation is largely aligned with ADR-0001 requirements. ADR-0017 closed the four step-5 config-honouring findings (F-10, F-11, F-17, F-19) plus F-25 and F-28 as side effects. ADR-0018 closed F-12, F-21, F-22 (process-model helpers, baseline profile, `ConnectivityManager` resilience). ADR-0019 closed F-18 (real signing-fingerprint `assetlinks.json` finalization). The most significant remaining concerns are:
 1. **File chooser always denied** despite the `enableDownloads` config option (separate from the download listener wired in ADR-0017)
-2. **Hardcoded placeholder fingerprint** in assetlinks generation (ADR-0019)
-3. **No iframe/popups detection** for permission requests
-4. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
-5. **Dead code**: `applyDebugSettings`, `setDataDirectorySuffix`, `disableWebView` never called from `MainActivity`
+2. **No iframe/popups detection** for permission requests
+3. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
 
 ## References
 
 - ADR-0001: Secure Lightweight Android WebView Template Apps
+- [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md): Honor Config Flags End-to-End and Complete ConfigValidator (F-19's `validatePasskeysCertAvailable` is the validation-time half paired with ADR-0019's runtime half)
+- [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md): Process-Model Helpers, Baseline Profile, and ConnectivityManager Resilience (closes F-12, F-21, F-22; documents the process-model helpers as future-safety per §"Process Model" above)
+- [ADR-0019](0019-real-signing-fingerprint-assetlinks-finalization.md): Real Signing-Fingerprint `assetlinks.json` Finalization (closes F-18; `finalizeAssetLinks<Slug>` task + sentinel-gated CI script)
 - Android Credential Manager: https://developer.android.com/identity/credential-manager
 - Android WebView API: https://developer.android.com/reference/android/webkit/WebView
