@@ -83,6 +83,23 @@ if [ -f "$MAIN_ACTIVITY" ]; then
     fi
 fi
 
+# --- F-27: Check production manifests for test-only permissions ---
+echo "=== Checking production manifests for test-only permissions (F-27) ==="
+for manifest in \
+    "$PROJECT_ROOT/code/app/src/main/AndroidManifest.xml" \
+    "$PROJECT_ROOT"/generated/*/src/main/AndroidManifest.xml; do
+    [ -f "$manifest" ] || continue
+    APP_NAME=$(basename "$(dirname "$(dirname "$manifest")")")
+    if rg 'QUERY_ALL_PACKAGES' "$manifest" >/dev/null 2>&1; then
+        ERRORS="${ERRORS}\n[$APP_NAME] Production manifest contains QUERY_ALL_PACKAGES (test-only permission leaked)"
+        FAILED=1
+    fi
+    if rg 'permission\.DUMP' "$manifest" >/dev/null 2>&1; then
+        ERRORS="${ERRORS}\n[$APP_NAME] Production manifest contains DUMP permission (test-only permission leaked)"
+        FAILED=1
+    fi
+done
+
 # --- Summary ---
 echo ""
 if [ "$FAILED" -eq 0 ]; then

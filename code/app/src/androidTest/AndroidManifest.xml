@@ -3,6 +3,15 @@
     package="app.webview.runtime">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+      =====================================================================
+      TEST-ONLY PERMISSIONS. These permissions are merged INTO THE TEST
+      APK ONLY, never into the production (release) APK. They exist to
+      enable instrumentation tests (ManifestSecurityTest,
+      NavigationSecurityTest, PermissionRequestTest, etc.) to exercise
+      permission-request flows without the target app declaring them.
+      =====================================================================
+    -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.DUMP" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
