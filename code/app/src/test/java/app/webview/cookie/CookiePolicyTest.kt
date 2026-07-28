@@ -2,6 +2,8 @@ package app.webview.cookie
 
 import android.webkit.CookieManager
 import android.webkit.WebView
+import app.webview.config.AppConfigReflection
+import app.webview.cookie.CookiePolicy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -104,14 +106,10 @@ class CookiePolicyTest {
     // ------------------------------------------------------------------
 
     private fun setConfigFlag(name: String, value: Any?) {
-        val cls = Class.forName("app.webview.config.AppConfig")
-        val instance = cls.getField("INSTANCE").get(null)
-        val field = instance.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.set(instance, value)
+        AppConfigReflection.setFlag(name, value)
     }
 
     private fun clearConfigFlag(name: String) {
-        setConfigFlag(name, null)
+        AppConfigReflection.clearFlag(name)
     }
 }
