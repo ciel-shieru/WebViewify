@@ -18,6 +18,7 @@ dependencyResolutionManagement {
 rootProject.name = "WebViewify"
 
 include(":code:app")
+include(":baselineprofile")
 includeBuild("plugin")
 
 fun readApplicationIdFromConfig(configFile: File): String? {

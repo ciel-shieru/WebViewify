@@ -26,6 +26,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // F-21 per ADR-0018: ship a `baseline-prof.txt` so the release
+            // build is AOT-compiled for the cold-start and WebView first-paint
+            // paths. Without this, GrapheneOS devices (JIT disabled for
+            // system components) and fresh installs (no profiler-guided
+            // compilation yet) see slower cold start. The profile is
+            // checked into `code/app/src/main/baseline-prof.txt` and is
+            // refreshed by `:baselineprofile:generateBaselineProfile` on
+            // a quarterly cadence (per ADR-0018 §2c).
         }
         debug {
             isDebuggable = true
