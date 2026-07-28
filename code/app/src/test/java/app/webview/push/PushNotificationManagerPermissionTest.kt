@@ -4,11 +4,13 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.webkit.WebView
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
+import app.webview.config.AppConfigReflection
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -84,15 +87,27 @@ class PushNotificationManagerPermissionTest {
             // isAllowedPushOrigin gate.
             setConfigFlag("PUSH_NOTIFICATIONS_ALLOWED_ORIGINS", "[\"https://example.com\"]")
 
-            // Mock Build.VERSION.SDK_INT >= TIRAMISU so POST_NOTIFICATIONS gate is hit.
-            val sdkIntField = Build.VERSION::class.java.getDeclaredField("SDK_INT")
-            val modifiersField = Field::class.java.getDeclaredField("modifiers")
-            modifiersField.isAccessible = true
-            // We can't actually modify Build.VERSION.SDK_INT (it's a final
-            // constant in the static initializer). We can only verify the
-            // pre-Tiramisu branch where SDK_INT < TIRAMISU returns true
-            // without a launcher call.
-            val returned = manager.requestNotificationPermission("example.com") { /* no-op */ }
+            // Build.VERSION.SDK_INT is the android.jar stub value (0) in unit
+            // tests, which forces the pre-Tiramisu branch (0 < 33) where the
+            // manager immediately invokes the callback with `true` and never
+            // touches the launcher. The previous reflection-on-`Field.modifiers`
+            // attempt to bump SDK_INT is impossible on Java 17+ (JEP 403
+            // strongly-encapsulates `Field.modifiers`), so the test must
+            // exercise the pre-Tiramisu branch by design.
+            //
+            // `android.net.Uri.parse` is also a stub (returns null), so we
+            // mock it to expose `example.com` for the host extraction in
+            // `isAllowedPushOrigin`.
+            val stubUri: Uri = mock {
+                on { host } doReturn "example.com"
+            }
+            val returned: Boolean = mockStatic(
+                Uri::class.java,
+                org.mockito.Mockito.CALLS_REAL_METHODS,
+            ).use { uriMock ->
+                uriMock.`when`<Uri> { Uri.parse(any()) }.thenReturn(stubUri)
+                manager.requestNotificationPermission("example.com") { /* no-op */ }
+            }
             // On API < 33 the manager returns `true` without invoking the
             // launcher (the permission is auto-granted on older APIs).
             assertTrue(returned, "Pre-Tiramisu path should return true without launcher")
@@ -160,10 +175,21 @@ class PushNotificationManagerPermissionTest {
             setConfigFlag("PUSH_NOTIFICATIONS_ALLOWED_ORIGINS", "[\"https://example.com\"]")
             val manager = PushNotificationManager(mockContext, mockWebView, mockLauncher)
             val received = AtomicReference<Boolean?>(null)
-            // Simulate that the callback was stored at request time.
-            // We use the pre-Tiramisu path which immediately calls onResult.
-            manager.requestNotificationPermission("example.com") { granted ->
-                received.set(granted)
+            // `android.net.Uri.parse` is a stub in unit tests (returns null),
+            // so `isAllowedPushOrigin`'s host extraction NPEs and the
+            // pre-Tiramisu path is never reached. Stub the static parse to
+            // return a Uri that exposes `example.com` for both the input
+            // origin and the configured allowed origin.
+            val stubUri: Uri = mock {
+                on { host } doReturn "example.com"
+            }
+            mockStatic(Uri::class.java, org.mockito.Mockito.CALLS_REAL_METHODS).use { uriMock ->
+                uriMock.`when`<Uri> { Uri.parse(any()) }.thenReturn(stubUri)
+                // Simulate that the callback was stored at request time.
+                // We use the pre-Tiramisu path which immediately calls onResult.
+                manager.requestNotificationPermission("example.com") { granted ->
+                    received.set(granted)
+                }
             }
             // Pre-Tiramisu path: callback already invoked with `true`.
             assertEquals(true, received.get(),
@@ -204,14 +230,10 @@ class PushNotificationManagerPermissionTest {
     // ------------------------------------------------------------------
 
     private fun setConfigFlag(name: String, value: Any?) {
-        val cls = Class.forName("app.webview.config.AppConfig")
-        val instance = cls.getField("INSTANCE").get(null)
-        val field = instance.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.set(instance, value)
+        AppConfigReflection.setFlag(name, value)
     }
 
     private fun clearConfigFlag(name: String) {
-        setConfigFlag(name, null)
+        AppConfigReflection.clearFlag(name)
     }
 }
