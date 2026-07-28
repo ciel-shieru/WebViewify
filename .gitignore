@@ -46,3 +46,6 @@ out/
 coverage/
 reports/
 tmp/
+
+# User specific
+apps/
