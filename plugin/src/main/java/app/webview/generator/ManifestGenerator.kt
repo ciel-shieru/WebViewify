@@ -27,7 +27,7 @@ class ManifestGenerator {
         }
 
         val pipFeature = if (config.nativeUi.pipEnabled) {
-            "\n    <uses-feature android:name=\"android.software.picture_in_picture\" android:notRequired=\"true\" />"
+            "\n    <uses-feature android:name=\"android.software.picture_in_picture\" android:required=\"false\" />"
         } else {
             ""
         }
