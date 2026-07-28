@@ -81,12 +81,34 @@ object WebViewHardening {
         WebView.setWebContentsDebuggingEnabled(isDebug)
     }
 
+    /**
+     * F-12 per ADR-0018: future-safety helper for a non-WebView process.
+     *
+     * Call from `Application.onCreate` in a process that is not the
+     * WebView process (e.g. a future background `Service` or work-manager
+     * `WorkRequest`). The current app is single-process per
+     * ADR-0001's "No `sharedUserId` — Each app is single-process"
+     * invariant, so this helper is **not** invoked today. Do **not**
+     * call it from the WebView process's `Application.onCreate` —
+     * calling `WebView.disableWebView()` there would break the WebView
+     * entirely.
+     */
     fun disableWebViewForNonWebViewProcess() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             WebView.disableWebView()
         }
     }
 
+    /**
+     * F-12 per ADR-0018: future-safety helper for a non-WebView process.
+     *
+     * Call from `Application.onCreate` (or before any `android.webkit`
+     * use) in a process that is not the WebView process, to give that
+     * process its own isolated WebView data directory. The current
+     * app is single-process per ADR-0001, so this helper is **not**
+     * invoked today. See [disableWebViewForNonWebViewProcess] for the
+     * paired disable call.
+     */
     fun applyDataDirectorySuffix(suffix: String) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             WebView.setDataDirectorySuffix(suffix)

@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                 onClearSiteDataRequested = { showClearDataDialog = true },
                 onWebViewReady = { webView ->
                     WebViewHardening.applyHardening(webView)
+                    WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)
                     CookiePolicy(webView).applyDefaults()
                     safeBrowsingHelper.enable(webView)
                     webChromeClient.onWebViewAttached(webView)
