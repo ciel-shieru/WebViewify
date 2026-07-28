@@ -4,7 +4,9 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
 import android.os.Bundle
-import android.content.Intent
+import android.os.StrictMode
+import android.os.StrictMode.ThreadPolicy
+import android.os.StrictMode.VmPolicy
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -124,7 +126,32 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // F-29 per ADR-0020: StrictMode for debug builds. Catches main-thread
+        // I/O, leaked closable objects, and network calls on the main thread.
+        // penaltyLog is non-disruptive (logcat only, no crash).
+        // penaltyDropbox and detectLeakedCursors require API 28+ or specific
+        // stubs not available at compileSdk 37; omitted until those stubs land.
+        if (BuildConfig.DEBUG) {
+            StrictMode.setThreadPolicy(ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .detectNetwork()
+                .penaltyLog()
+                .build())
+            StrictMode.setVmPolicy(VmPolicy.Builder()
+                .detectLeakedClosableObjects()
+                .penaltyLog()
+                .build())
+        }
+
         super.onCreate(savedInstanceState)
+        // F-31 per ADR-0020: propagate savedInstanceState into webViewState so
+        // the AndroidView.factory can call WebView.restoreState for scroll,
+        // history, and form-data recovery after configuration changes or
+        // process-death recovery.
+        if (savedInstanceState != null) {
+            webViewState.putAll(savedInstanceState)
+        }
 
         originAllowlist = OriginAllowlist.getInstance(this)
         safeBrowsingHelper = SafeBrowsingHelper()
@@ -178,7 +205,7 @@ class MainActivity : ComponentActivity() {
                     safeBrowsingHelper.enable(webView)
                     webChromeClient.onWebViewAttached(webView)
                     wireOptInManagers(webView)
-                    handleIntent(intent)
+                    loadStartUrl()
                 }
             )
 
@@ -289,10 +316,6 @@ class MainActivity : ComponentActivity() {
         webViewClient?.saveState(outState)
     }
 
-    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
-        super.onRestoreInstanceState(savedInstanceState)
-    }
-
     override fun onLowMemory() {
         super.onLowMemory()
     }
@@ -316,17 +339,6 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }
-        }
-    }
-
-    private fun handleIntent(intent: Intent) {
-        // F-22 per ADR-0018: ignore `intent.data` and only load `start_url`
-        // (per ADR-0006's connection-containment posture). Gate the actual
-        // `loadUrl` call on `isOnline`; offline launches show the offline
-        // screen instead of spinning on a DNS failure.
-        val startUrl = resources.getString(R.string.start_url)
-        if (startUrl.isNotEmpty() && isOnline.value) {
-            loadUrl(startUrl)
         }
     }
 
@@ -402,6 +414,13 @@ fun WebViewComposeContent(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            // F-31 per ADR-0020: restore saved WebView state
+                            // (scroll, history, form data) after config change
+                            // or process-death recovery. Guarded by size() > 0
+                            // to avoid stale-Bundle restores on fresh launch.
+                            if (webViewState.size() > 0) {
+                                restoreState(webViewState)
+                            }
                             this.webViewClient = webViewClient
                             this.webChromeClient = webChromeClient
                             webViewClient.setWebView(this)
