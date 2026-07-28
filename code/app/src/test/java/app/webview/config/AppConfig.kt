@@ -29,6 +29,8 @@ object AppConfig {
     @JvmField var PUSH_NOTIFICATIONS_REGISTRATION_ENDPOINT: String? = null
     @JvmField var PUSH_NOTIFICATIONS_ALLOWED_ORIGINS: List<String> = emptyList()
 
+    @JvmField var NATIVE_UI_OFFLINE_SCREEN: Boolean = true
+
     @JvmField var WEBVIEW_JAVASCRIPT_ENABLED: Boolean = true
     @JvmField var WEBVIEW_DOM_STORAGE_ENABLED: Boolean = true
     @JvmField var WEBVIEW_DATABASE_ENABLED: Boolean = true

@@ -211,6 +211,9 @@ tasks.withType<Test> {
     <string name="clear_site_data_confirm_action">Clear</string>
     <string name="clear_site_data_confirm_cancel">Cancel</string>
     <string name="clear_site_data_success">Site data cleared</string>
+    <string name="offline_title">No network connection</string>
+    <string name="offline_message">You appear to be offline. Check your network and try again.</string>
+    <string name="offline_retry">Retry</string>
 </resources>"""
 
         File(resDir, "strings.xml").writeText(content)

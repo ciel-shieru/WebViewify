@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.webkit.SafeBrowsingResponse
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -49,6 +50,7 @@ open class HardenedWebViewClient(
     val snackbarHostState = SnackbarHostState()
     private var onLoadingStateChangedListener: ((Boolean, String?) -> Unit)? = null
     private var onRefreshStateChangedListener: ((Boolean) -> Unit)? = null
+    private var onNetworkErrorCallback: (() -> Unit)? = null
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val snackbarMessages = _snackbarMessages.asSharedFlow()
 
@@ -73,6 +75,19 @@ open class HardenedWebViewClient(
 
     fun setOnRefreshStateChanged(listener: (Boolean) -> Unit) {
         this.onRefreshStateChangedListener = listener
+    }
+
+    /**
+     * F-22 per ADR-0018: callback hook invoked when a `WebResourceError`
+     * indicates a network-unavailable class (HOST_LOOKUP, CONNECT, IO,
+     * TIMEOUT). MainActivity registers this to flip its `isOnline` state
+     * so the offline screen renders. The callback is optional — if unset,
+     * network errors are still reported via the existing loading-state
+     * listener (which surfaces a snackbar) but the offline screen is not
+     * shown.
+     */
+    fun setOnNetworkErrorCallback(callback: () -> Unit) {
+        this.onNetworkErrorCallback = callback
     }
 
     fun reload() {
@@ -216,6 +231,34 @@ open class HardenedWebViewClient(
             "HTTP error: status=${errorResponse.statusCode} origin=${safeHost(request.url.toString())}"
         )
         setOnLoadingStateChanged(loading = false, error = "HTTP error: ${errorResponse.statusCode}")
+    }
+
+    /**
+     * F-22 per ADR-0018: detect network-unavailable errors (HOST_LOOKUP,
+     * CONNECT, IO, TIMEOUT) and forward to the registered network-error
+     * callback. The modern `WebResourceError` API is API 23+; minSdk = 26
+     * guarantees the API is available so no version guard is needed.
+     */
+    override fun onReceivedError(
+        view: WebView,
+        request: WebResourceRequest,
+        error: WebResourceError
+    ) {
+        val code = error.errorCode
+        if (isNetworkUnavailableError(code)) {
+            Log.w(TAG, "Network-unavailable error: code=$code")
+            onNetworkErrorCallback?.invoke()
+            setOnLoadingStateChanged(loading = false, error = "Offline")
+        } else {
+            Log.w(TAG, "WebResource error: code=$code")
+        }
+    }
+
+    private fun isNetworkUnavailableError(code: Int): Boolean {
+        return code == ERROR_HOST_LOOKUP ||
+            code == ERROR_CONNECT ||
+            code == ERROR_IO ||
+            code == ERROR_TIMEOUT
     }
 
     /**

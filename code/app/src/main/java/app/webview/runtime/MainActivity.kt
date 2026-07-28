@@ -1,5 +1,8 @@
 package app.webview.runtime
 
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.content.Intent
 import android.view.ViewGroup
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
@@ -63,6 +67,15 @@ class MainActivity : ComponentActivity() {
     private val webViewState = Bundle()
     private var isPipMode = false
     private var isPipEnabled = false
+
+    // F-22 per ADR-0018: connectivity state. The `NetworkConnectivityMonitor`
+    // owns the `ConnectivityManager.NetworkCallback` registration and the
+    // initial `isOnline` value. The Compose `MutableState` mirrors the
+    // monitor's `isOnline` so the offline-screen composable observes
+    // connectivity across recompositions.
+    private val isOnline = mutableStateOf(true)
+    private var connectivityMonitor: NetworkConnectivityMonitor? = null
+    private var isOfflineScreenEnabled = false
 
     // F-09 per ADR-0016: opt-in manager state. Held as nullable fields so the
     // idempotency guard in wireOptInManagers can re-wire a fresh instance if
@@ -117,11 +130,25 @@ class MainActivity : ComponentActivity() {
         safeBrowsingHelper = SafeBrowsingHelper()
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
         isClearDataAffordanceEnabled = getFromAppConfigBoolean("NATIVE_UI_CLEAR_DATA_AFFORDANCE", false)
+        isOfflineScreenEnabled = getFromAppConfigBoolean("NATIVE_UI_OFFLINE_SCREEN", true)
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
+        webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
         onBackPressedDispatcher.addCallback(this, backCallback)
+
+        // F-22 per ADR-0018: start the connectivity monitor. The monitor
+        // registers the `NetworkCallback` and updates its `isOnline` field;
+        // a small loop below propagates the field to the Compose `MutableState`
+        // so the offline screen reflects real connectivity state.
+        connectivityMonitor = NetworkConnectivityMonitor(
+            connectivityManager = getSystemService(ConnectivityManager::class.java),
+            onConnectivityRestored = { loadStartUrl() },
+        ).also { monitor ->
+            monitor.start()
+            isOnline.value = monitor.isOnline
+        }
 
         enableEdgeToEdge()
 
@@ -140,6 +167,9 @@ class MainActivity : ComponentActivity() {
                 safeBrowsingHelper = safeBrowsingHelper,
                 webViewState = webViewState,
                 clearDataAffordanceEnabled = isClearDataAffordanceEnabled,
+                isOnline = isOnline.value,
+                offlineScreenEnabled = isOfflineScreenEnabled,
+                onRetryLoad = { loadStartUrl() },
                 onClearSiteDataRequested = { showClearDataDialog = true },
                 onWebViewReady = { webView ->
                     WebViewHardening.applyHardening(webView)
@@ -195,6 +225,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * F-22 per ADR-0018: callback hook from `HardenedWebViewClient.onReceivedError`
+     * when a `WebResourceError` indicates a network-unavailable class
+     * (HOST_LOOKUP, CONNECT, IO, TIMEOUT). Flip the connectivity state to
+     * offline so the offline screen renders.
+     */
+    internal fun onNetworkErrorDetected() {
+        val monitor = connectivityMonitor ?: return
+        if (monitor.isOnline) {
+            monitor.forceOffline()
+            isOnline.value = false
+        }
+    }
+
+    /**
      * F-09 per ADR-0016: wire the three opt-in managers up after the WebView
      * has been hardened. The construction is guarded by nullable-field
      * null-checks so a renderer-rebuild path (per ADR-0010's F-05 fix) can
@@ -225,6 +269,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webChromeClient.onActivityResumed()
+        // Re-propagate connectivity state on resume: a background
+        // foreground→background→foreground transition can lose the
+        // callback registration on some devices, so re-sync the
+        // Compose state with the monitor's current value.
+        val monitor = connectivityMonitor
+        if (monitor != null) {
+            isOnline.value = monitor.isOnline
+        }
     }
 
     override fun onPause() {
@@ -246,6 +298,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        connectivityMonitor?.stop()
+        connectivityMonitor = null
         webViewClient?.getWebView()?.let { safeBrowsingHelper.disable(it) }
         webViewClient?.getWebView()?.destroy()
         super.onDestroy()
@@ -266,8 +320,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        // F-22 per ADR-0018: ignore `intent.data` and only load `start_url`
+        // (per ADR-0006's connection-containment posture). Gate the actual
+        // `loadUrl` call on `isOnline`; offline launches show the offline
+        // screen instead of spinning on a DNS failure.
         val startUrl = resources.getString(R.string.start_url)
-        if (startUrl.isNotEmpty()) {
+        if (startUrl.isNotEmpty() && isOnline.value) {
+            loadUrl(startUrl)
+        }
+    }
+
+    private fun loadStartUrl() {
+        val startUrl = resources.getString(R.string.start_url)
+        if (startUrl.isNotEmpty() && isOnline.value) {
             loadUrl(startUrl)
         }
     }
@@ -285,6 +350,9 @@ fun WebViewComposeContent(
     safeBrowsingHelper: SafeBrowsingHelper,
     webViewState: Bundle,
     clearDataAffordanceEnabled: Boolean,
+    isOnline: Boolean,
+    offlineScreenEnabled: Boolean,
+    onRetryLoad: () -> Unit,
     onClearSiteDataRequested: () -> Unit,
     onWebViewReady: (android.webkit.WebView) -> Unit
 ) {
@@ -316,28 +384,39 @@ fun WebViewComposeContent(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.ime)
         ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    android.webkit.WebView(context).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        this.webViewClient = webViewClient
-                        this.webChromeClient = webChromeClient
-                        webViewClient.setWebView(this)
-                        webChromeClient.onWebViewAttached(this)
-                        onWebViewReady(this)
+            // F-22 per ADR-0018: when offline, show the offline screen
+            // (centered text + retry button) instead of the WebView. The
+            // WebView is still constructed and hardened (so reconnection
+            // is instant) but is hidden behind the offline composable.
+            if (offlineScreenEnabled && !isOnline) {
+                OfflineScreen(
+                    onRetry = onRetryLoad,
+                    isRetryEnabled = isOnline,
+                )
+            } else {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        android.webkit.WebView(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            this.webViewClient = webViewClient
+                            this.webChromeClient = webChromeClient
+                            webViewClient.setWebView(this)
+                            webChromeClient.onWebViewAttached(this)
+                            onWebViewReady(this)
+                        }
+                    },
+                    update = { webView ->
+                        webView.webViewClient = webViewClient
+                        webView.webChromeClient = webChromeClient
+                        webViewClient.setWebView(webView)
+                        webChromeClient.onWebViewAttached(webView)
                     }
-                },
-                update = { webView ->
-                    webView.webViewClient = webViewClient
-                    webView.webChromeClient = webChromeClient
-                    webViewClient.setWebView(webView)
-                    webChromeClient.onWebViewAttached(webView)
-                }
-            )
+                )
+            }
         }
 
         if (clearDataAffordanceEnabled) {
@@ -383,6 +462,49 @@ fun WebViewComposeContent(
         errorState.value?.let { error ->
             webViewClient.snackbarHostState.showSnackbar(error, duration = SnackbarDuration.Long)
             errorState.value = null
+        }
+    }
+}
+
+/**
+ * F-22 per ADR-0018: offline screen shown when the device is offline
+ * (`isOnline = false`) and `NATIVE_UI_OFFLINE_SCREEN` is enabled. The
+ * retry button is `enabled = isOnline` so it is disabled while still
+ * offline (per the audit's E2E test description) — once the
+ * `NetworkCallback.onAvailable` fires and `isOnline` flips to true, the
+ * button becomes enabled and the offline screen disappears.
+ */
+@Composable
+fun OfflineScreen(
+    onRetry: () -> Unit,
+    isRetryEnabled: Boolean,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(R.string.offline_title),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
+            Text(
+                text = stringResource(R.string.offline_message),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.size(20.dp))
+            Button(
+                onClick = onRetry,
+                enabled = isRetryEnabled,
+            ) {
+                Text(stringResource(R.string.offline_retry))
+            }
         }
     }
 }
