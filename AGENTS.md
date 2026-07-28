@@ -85,6 +85,10 @@ nativeUi:  # topBar, pullToRefresh, offlineScreen
 signing:   # keyAlias
 ```
 
+## Researching Android APIs
+
+Before writing any code that interacts with Android APIs (WebView, Compose, Gradle/AGP, permissions, etc.), use `android docs <query>` to search the offline Android Developer documentation for the latest API surface, deprecation status, and usage examples. This avoids outdated assumptions and catches platform-specific gotchas early.
+
 ## Gotchas
 
 - **`generated/` is gitignored** but included as Gradle subprojects via `settings.gradle.kts`. Always run `generateWebViewApps` after adding/editing app configs before building.
