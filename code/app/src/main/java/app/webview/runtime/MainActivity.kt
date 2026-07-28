@@ -328,14 +328,14 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onPictureInPictureRequested(): Boolean {
-        return isPipEnabled
-    }
-
-    @android.annotation.SuppressLint("NewApi", "WrongConstant")
-    private fun handlePictureInPictureRectChanged(rect: android.graphics.Rect) {
-        isPipMode = rect.width() < rect.height()
-        if (!isPipMode) {
+    @android.annotation.SuppressLint("WrongConstant")
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isPipMode = isInPictureInPictureMode
+        if (!isInPictureInPictureMode) {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }

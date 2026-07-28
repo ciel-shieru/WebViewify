@@ -19,5 +19,5 @@ HSPLapp/webview/runtime/MainActivity;->onResume()V
 HSPLapp/webview/runtime/MainActivity;->onPause()V
 HSPLapp/webview/runtime/MainActivity;->onDestroy()V
 HSPLapp/webview/runtime/MainActivity;->onSaveInstanceState(Landroid/os/Bundle;)V
-HSPLapp/webview/runtime/MainActivity;->onPictureInPictureRequested()Z
+HSPLapp/webview/runtime/MainActivity;->onPictureInPictureModeChanged(ZLandroid/content/res/Configuration;)V
 HSPLapp/webview/runtime/MainActivity;->access$onNetworkErrorDetected(Lapp/webview/runtime/MainActivity;)V
