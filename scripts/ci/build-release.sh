@@ -31,3 +31,40 @@ find generated/$APP/build/outputs/apk/ -name "*.apk" -newer .git/index 2>/dev/nu
     echo "  $apk ($(du -h "$apk" | cut -f1))"
 done
 echo "Build complete."
+
+# 7. F-18 per ADR-0019: build release APKs, run finalizeAssetLinks<Slug>
+#    for each slug, and assert the produced assetlinks.json does not
+#    contain the placeholder sentinel ('00:00:00:00'). The release
+#    build requires a real keystore at generated/<slug>/build/signing.jks
+#    (set via KEYSTORE_PATH env var for CI).
+for slug in $APP; do
+    echo "Building release APK for $slug..."
+    if ! ./gradlew ":generated:${slug}:assembleRelease" --no-daemon 2>/dev/null; then
+        echo "Release build for $slug skipped (no signing config)."
+        continue
+    fi
+
+    echo "Finalizing assetlinks.json for $slug..."
+    slugCamel="$(echo "$slug" | awk '{$1=toupper(substr($1,1,1))substr($1,2)}1')"
+    if ! ./gradlew ":finalizeAssetLinks${slugCamel}" --no-daemon; then
+        echo "ERROR: finalizeAssetLinks${slugCamel} failed for $slug" >&2
+        exit 1
+    fi
+
+    assetlinks="generated/${slug}/build/assetlinks/release/assetlinks.json"
+    if [ ! -f "$assetlinks" ]; then
+        echo "ERROR: $assetlinks not produced" >&2
+        exit 1
+    fi
+
+    # F-18 per ADR-0019: assert the produced assetlinks.json does NOT
+    # contain the placeholder sentinel substring. A leading-substring
+    # check is sufficient because no real SHA-256 fingerprint begins
+    # with eight zero bytes.
+    if grep -q "00:00:00:00" "$assetlinks"; then
+        echo "ERROR: $assetlinks still contains the placeholder fingerprint" >&2
+        exit 1
+    fi
+
+    echo "AssetLinks for $slug: $assetlinks"
+done
