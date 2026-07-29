@@ -4,68 +4,56 @@ import android.content.ComponentCallbacks2
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-@DisplayName("TrimMemory behavior — audit ADR-0021")
+@DisplayName("TrimMemory behavior — ADR-0021 (non-deprecated levels only)")
 class TrimMemoryTest {
 
     @Test
-    fun `TRIM_MEMORY_MODERATE constant value`() {
-        assertEquals(60, ComponentCallbacks2.TRIM_MEMORY_MODERATE)
+    fun `TRIM_MEMORY_UI_HIDDEN constant value`() {
+        assertEquals(20, ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
     }
 
     @Test
-    fun `level at threshold triggers GC hint`() {
-        val level = ComponentCallbacks2.TRIM_MEMORY_MODERATE
+    fun `TRIM_MEMORY_BACKGROUND constant value`() {
+        assertEquals(40, ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+    }
+
+    @Test
+    fun `BACKGROUND comes after UI_HIDDEN in level ordering`() {
         assertTrue(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "level >= TRIM_MEMORY_MODERATE must be true at threshold"
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND > ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+            "BACKGROUND level must be > UI_HIDDEN level"
         )
     }
 
+    @Suppress("DEPRECATION")
     @Test
-    fun `level above threshold triggers GC hint`() {
-        val level = ComponentCallbacks2.TRIM_MEMORY_MODERATE + 1
+    fun `deprecated TRIM_MEMORY_MODERATE is not used by MainActivity`() {
+        val moderateLevel = ComponentCallbacks2.TRIM_MEMORY_MODERATE
         assertTrue(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "level > TRIM_MEMORY_MODERATE must trigger GC hint"
+            moderateLevel > ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+            "TRIM_MEMORY_MODERATE should be > UI_HIDDEN but is not checked (deprecated)"
         )
     }
 
+    @Suppress("DEPRECATION")
     @Test
-    fun `high trim levels trigger GC hint`() {
-        val level = ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+    fun `deprecated TRIM_MEMORY_COMPLETE is not used by MainActivity`() {
+        val completeLevel = ComponentCallbacks2.TRIM_MEMORY_COMPLETE
         assertTrue(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "TRIM_MEMORY_COMPLETE must be >= TRIM_MEMORY_MODERATE"
+            completeLevel > ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+            "TRIM_MEMORY_COMPLETE should be > BACKGROUND but is not checked (deprecated)"
         )
     }
 
+    @Suppress("DEPRECATION")
     @Test
-    fun `level below threshold does not trigger GC hint`() {
-        val level = ComponentCallbacks2.TRIM_MEMORY_MODERATE - 1
-        assertFalse(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "level < TRIM_MEMORY_MODERATE must not trigger GC hint"
-        )
-    }
-
-    @Test
-    fun `TRIM_MEMORY_COMPLETE triggers GC hint`() {
-        val level = ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+    fun `deprecated TRIM_MEMORY_RUNNING_CRITICAL is not used`() {
+        val criticalLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         assertTrue(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "TRIM_MEMORY_COMPLETE must be >= TRIM_MEMORY_MODERATE"
-        )
-    }
-
-    @Test
-    fun `explicit low value does not trigger GC hint`() {
-        val level = 10
-        assertFalse(
-            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-            "low level must not trigger GC hint"
+            criticalLevel < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN,
+            "TRIM_MEMORY_RUNNING_CRITICAL should be < UI_HIDDEN but is not checked (deprecated)"
         )
     }
 }

@@ -356,11 +356,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
+    // ADR-0021: onTrimMemory memory-pressure response.
+    // All TRIM_MEMORY_* levels are deprecated except TRIM_MEMORY_UI_HIDDEN and
+    // TRIM_MEMORY_BACKGROUND. See:
+    // https://developer.android.com/topic/performance/vitals/lmk
+    // We only react to the two non-deprecated levels:
+    // - TRIM_MEMORY_UI_HIDDEN (20): Activity's UI just moved to the background.
+    // - TRIM_MEMORY_BACKGROUND (40): Process is on the background MRU list.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
-            System.gc()
+        when (level) {
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                // UI went background; hint GC to free memory.
+                System.gc()
+            }
+
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                // Process is backgrounded; hint GC to increase survival chances.
+                System.gc()
+            }
         }
     }
 

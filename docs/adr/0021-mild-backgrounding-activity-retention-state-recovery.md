@@ -99,18 +99,22 @@ In `MainActivity`, override `onTrimMemory` to respond to system memory-pressure 
 override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     when (level) {
-        android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE,
-        android.content.ComponentCallbacks2.TRIM_MEMORY_HEAVY,
-        android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
-            // Hint GC to free memory early, increasing chances the process survives
-            android.webkit.WebView.getDefaultLoaderClient()
+        ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+            // UI went background; hint GC to free memory.
+            System.gc()
+        }
+
+        ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+            // Process is backgrounded; hint GC to increase survival chances.
             System.gc()
         }
     }
 }
 ```
 
-At `MODERATE` (60) and above, the process is under significant pressure. Calling `System.gc()` gives the GC a chance to free memory before the system's OOM killer intervenes.
+All `TRIM_MEMORY_*` levels are deprecated except `TRIM_MEMORY_UI_HIDDEN` (20) and `TRIM_MEMORY_BACKGROUND` (40). See <https://developer.android.com/topic/performance/vitals/lmk>: "Don't register for deprecated trim callbacks. Android doesn't have any APIs for detecting native memory pressure events when the system is running into memory limits. Trim callbacks haven't been helpful at preventing low-memory kills."
+
+`TRIM_MEMORY_UI_HIDDEN` fires when the Activity's UI just moved to the background — the primary signal for "user just left the app." `TRIM_MEMORY_BACKGROUND` fires when the process is on the background MRU list. Calling `System.gc()` on these two levels gives the GC a chance to free memory before the system's OOM killer intervenes.
 
 #### 3b — `pauseTimers` / `resumeTimers` (config-gated: `nativeUi.backgroundActivity`)
 
