@@ -46,30 +46,31 @@ object SystemBarColorSampler {
         callback: (Result<SampledBarColors>) -> Unit
     ) {
         Thread {
-            try {
+            val result: Result<SampledBarColors> = try {
                 val picture = webView.capturePicture()
                 if (picture == null || picture.width <= 0 || picture.height <= 0) {
                     Log.w(TAG, "capturePicture returned null or empty")
-                    callback(Result.failure(IllegalArgumentException("Empty picture")))
-                    return@Thread
+                    Result.failure(IllegalArgumentException("Empty picture"))
+                } else {
+                    val width = picture.width
+                    val height = picture.height
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        picture.draw(android.graphics.Canvas(bitmap))
+                        val topColor = sampleRegion(bitmap, width, height, isTop = true)
+                        val bottomColor = sampleRegion(bitmap, width, height, isTop = false)
+                        Result.success(SampledBarColors(topColor, bottomColor))
+                    } finally {
+                        bitmap.recycle()
+                    }
                 }
-
-                val width = picture.width
-                val height = picture.height
-
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                picture.draw(android.graphics.Canvas(bitmap))
-
-                val topColor = sampleRegion(bitmap, width, height, isTop = true)
-                val bottomColor = sampleRegion(bitmap, width, height, isTop = false)
-
-                bitmap.recycle()
-
-                callback(Result.success(SampledBarColors(topColor, bottomColor)))
             } catch (e: Exception) {
                 Log.w(TAG, "Color sampling failed", e)
-                callback(Result.failure(e))
+                Result.failure(e)
             }
+
+            // Post callback to main thread since it modifies Compose state.
+            webView.post { callback(result) }
         }.start()
     }
 
