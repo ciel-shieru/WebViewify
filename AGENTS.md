@@ -89,9 +89,9 @@ signing:   # keyAlias
 
 Before writing any code that interacts with Android APIs (WebView, Compose, Gradle/AGP, permissions, etc.), use `android docs` to search the offline Android Developer documentation bundled in the SDK. This avoids outdated assumptions and catches platform-specific gotchas early.
 
-**Search:** `android docs search <query>` — searches the local doc cache, returns ranked results with titles, descriptions, and `kb://...` URLs (e.g., `android docs search WebViewClient`).
+**Search:** `android docs search '<query>'` — searches the local doc cache, returns ranked results with titles, descriptions, and `kb://...` URLs (e.g., `android docs search WebViewClient`).
 
-**Fetch:** `android docs fetch <url>` — pulls full content from any `kb://` URL returned by search. Useful for reading complete documentation pages when a search result is relevant but you need the full details.
+**Fetch:** `android docs fetch '<url>'` — pulls full content from any `kb://` URL returned by search. Useful for reading complete documentation pages when a search result is relevant but you need the full details.
 
 **Tip:** Always verify API availability against **API 37** (compileSdk target). Methods or attributes added/changed in newer APIs may differ from what's documented for older stable versions.
 
