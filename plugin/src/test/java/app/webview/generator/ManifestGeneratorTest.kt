@@ -111,4 +111,19 @@ class ManifestGeneratorTest {
             )
         }
     }
+
+    @Nested
+    @DisplayName("task state retention")
+    inner class TaskStateRetention {
+        @Test
+        @DisplayName("emits android:alwaysRetainTaskState=\"true\"")
+        fun `emits alwaysRetainTaskState true`() {
+            val manifest = ManifestGenerator().generate(configWithPip(pipEnabled = false))
+
+            assertTrue(
+                manifest.contains("android:alwaysRetainTaskState=\"true\""),
+                "Generated manifest must declare alwaysRetainTaskState=true:\n$manifest"
+            )
+        }
+    }
 }

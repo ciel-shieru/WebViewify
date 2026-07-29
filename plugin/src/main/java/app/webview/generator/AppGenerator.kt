@@ -321,6 +321,8 @@ object AppConfig {
     val NATIVE_UI_OFFLINE_SCREEN = ${config.nativeUi.offlineScreen}
     val NATIVE_UI_PIP_ENABLED = ${config.nativeUi.pipEnabled}
     val NATIVE_UI_CLEAR_DATA_AFFORDANCE = ${config.nativeUi.clearDataAffordance}
+    val NATIVE_UI_BACKGROUND_ACTIVITY = ${config.nativeUi.backgroundActivity}
+    val NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE = ${config.nativeUi.restoreLastUrlAfterClose}
 
     const val SIGNING_KEY_ALIAS = "${escapeKotlin(config.signing.keyAlias ?: "")}"
 }"""

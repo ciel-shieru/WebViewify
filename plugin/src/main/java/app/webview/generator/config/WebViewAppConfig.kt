@@ -49,7 +49,9 @@ data class NativeUiConfig(
     val pullToRefresh: Boolean = true,
     val offlineScreen: Boolean = true,
     val pipEnabled: Boolean = false,
-    val clearDataAffordance: Boolean = false
+    val clearDataAffordance: Boolean = false,
+    val backgroundActivity: Boolean = true,
+    val restoreLastUrlAfterClose: Boolean = true
 )
 
 data class SigningConfig(

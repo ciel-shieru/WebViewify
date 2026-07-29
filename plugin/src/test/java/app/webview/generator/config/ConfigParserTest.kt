@@ -399,6 +399,56 @@ class ConfigParserTest {
             val config = ConfigParser.parse(minimalConfig)
             assertEquals(listOf("internet"), config.permissions)
         }
+
+        @Test
+        fun `default backgroundActivity is true`() {
+            val config = ConfigParser.parse(minimalConfig)
+            assertTrue(config.nativeUi.backgroundActivity)
+        }
+
+        @Test
+        fun `default restoreLastUrlAfterClose is true`() {
+            val config = ConfigParser.parse(minimalConfig)
+            assertTrue(config.nativeUi.restoreLastUrlAfterClose)
+        }
+
+        @Test
+        fun `parsing backgroundActivity false produces false`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  backgroundActivity: false
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertFalse(config.nativeUi.backgroundActivity)
+        }
+
+        @Test
+        fun `parsing restoreLastUrlAfterClose false produces false`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  restoreLastUrlAfterClose: false
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertFalse(config.nativeUi.restoreLastUrlAfterClose)
+        }
     }
 
     @Nested
