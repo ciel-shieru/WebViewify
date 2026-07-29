@@ -288,7 +288,7 @@ The codebase does not contain any JS bridge code, but there is no lint rule or r
 | `WEBVIEW_ALLOW_THIRD_PARTY_COOKIES` config not honoured (hardcoded off) | 0 (closed by ADR-0017 F-11) | Medium → closed |
 | `permissionCallbacks` non-thread-safe | 0 (closed by ADR-0017 F-25) | Low → closed |
 
-The implementation is largely aligned with ADR-0001 requirements. ADR-0017 closed the four step-5 config-honouring findings (F-10, F-11, F-17, F-19) plus F-25 and F-28 as side effects. ADR-0018 closed F-12, F-21, F-22 (process-model helpers, baseline profile, `ConnectivityManager` resilience). ADR-0019 closed F-18 (real signing-fingerprint `assetlinks.json` finalization). The most significant remaining concerns are:
+The implementation is largely aligned with ADR-0001 requirements. ADR-0017 closed the four step-5 config-honouring findings (F-10, F-11, F-17, F-19) plus F-25 and F-28 as side effects. ADR-0018 closed F-12, F-21, F-22 (process-model helpers, baseline profile, `ConnectivityManager` resilience). ADR-0019 closed F-18 (real signing-fingerprint `assetlinks.json` finalization). ADR-0020 closed F-27, F-29, F-30, F-31 (StrictMode, intent naming, state restore, manifest hygiene). ADR-0021 added mild backgrounding: `alwaysRetainTaskState`, `onTrimMemory` GC hints, `pauseTimers`/`resumeTimers`, and SharedPreferences-based process-death state recovery (URL + scroll Y). The most significant remaining concerns are:
 1. **File chooser always denied** despite the `enableDownloads` config option (separate from the download listener wired in ADR-0017)
 2. **No iframe/popups detection** for permission requests
 3. **Permission mapping inconsistency** using URI schemes instead of Android permission strings
@@ -299,5 +299,7 @@ The implementation is largely aligned with ADR-0001 requirements. ADR-0017 close
 - [ADR-0017](0017-honor-config-flags-and-complete-config-validator.md): Honor Config Flags End-to-End and Complete ConfigValidator (F-19's `validatePasskeysCertAvailable` is the validation-time half paired with ADR-0019's runtime half)
 - [ADR-0018](0018-process-model-baseline-profile-connectivity-resilience.md): Process-Model Helpers, Baseline Profile, and ConnectivityManager Resilience (closes F-12, F-21, F-22; documents the process-model helpers as future-safety per §"Process Model" above)
 - [ADR-0019](0019-real-signing-fingerprint-assetlinks-finalization.md): Real Signing-Fingerprint `assetlinks.json` Finalization (closes F-18; `finalizeAssetLinks<Slug>` task + sentinel-gated CI script)
+- [ADR-0020](0020-strictmode-intent-naming-state-restore-test-manifest-hygiene.md): StrictMode, Intent Naming, State Restore, and Test-Only Manifest Hygiene (closes F-27, F-29, F-30, F-31)
+- [ADR-0021](0021-mild-backgrounding-activity-retention-state-recovery.md): Mild Backgrounding — Activity Retention and Process-Death State Recovery (`alwaysRetainTaskState`, `onTrimMemory`, `pauseTimers`/`resumeTimers`, SharedPreferences URL+scroll recovery)
 - Android Credential Manager: https://developer.android.com/identity/credential-manager
 - Android WebView API: https://developer.android.com/reference/android/webkit/WebView
