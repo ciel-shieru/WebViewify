@@ -11,4 +11,5 @@
     <string name="offline_title">No network connection</string>
     <string name="offline_message">You appear to be offline. Check your network and try again.</string>
     <string name="offline_retry">Retry</string>
+    <string name="recovered_url_blocked">Last page blocked, URL: %s</string>
 </resources>

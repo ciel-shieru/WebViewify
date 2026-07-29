@@ -1,5 +1,8 @@
 package app.webview.runtime
 
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
@@ -87,6 +90,14 @@ class MainActivity : ComponentActivity() {
     private var userDataManager: UserDataManager? = null
     private var isClearDataAffordanceEnabled = false
 
+    // ADR-0021: mild backgrounding
+    private val prefs by lazy { getSharedPreferences("webview_state_recovery", Context.MODE_PRIVATE) }
+    private var isBackgroundActivity = true
+    private var isRestoreLastUrlAfterClose = true
+    private var savedUrlForRecovery: String? = null
+    private var savedScrollYForRecovery: Int = 0
+    private var isProcessDeathRecovery = false
+
     // F-17 per ADR-0017: the ActivityResultLauncher for POST_NOTIFICATIONS is
     // registered here and handed to PushNotificationManager at construction
     // time. The result is routed back to the manager's onRequestPermissionsResult
@@ -158,6 +169,20 @@ class MainActivity : ComponentActivity() {
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
         isClearDataAffordanceEnabled = getFromAppConfigBoolean("NATIVE_UI_CLEAR_DATA_AFFORDANCE", false)
         isOfflineScreenEnabled = getFromAppConfigBoolean("NATIVE_UI_OFFLINE_SCREEN", true)
+        isBackgroundActivity = getFromAppConfigBoolean("NATIVE_UI_BACKGROUND_ACTIVITY", true)
+        isRestoreLastUrlAfterClose = getFromAppConfigBoolean("NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE", true)
+
+        // ADR-0021: process-death recovery — check SharedPreferences for saved URL.
+        // Only on cold start (no savedInstanceState). The saved URL was already validated
+        // when it was loaded the first time (passed through shouldOverrideUrlLoading).
+        if (savedInstanceState == null && isRestoreLastUrlAfterClose) {
+            val savedUrl = prefs.getString("saved_url", null)
+            if (savedUrl != null && savedUrl.isNotEmpty()) {
+                savedUrlForRecovery = savedUrl
+                savedScrollYForRecovery = prefs.getInt("saved_scroll_y", 0)
+                isProcessDeathRecovery = true
+            }
+        }
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
@@ -205,7 +230,7 @@ class MainActivity : ComponentActivity() {
                     safeBrowsingHelper.enable(webView)
                     webChromeClient.onWebViewAttached(webView)
                     wireOptInManagers(webView)
-                    loadStartUrl()
+                    loadInitialUrl(webView)
                 }
             )
 
@@ -311,6 +336,34 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (isBackgroundActivity) {
+            webViewClient?.getWebView()?.resumeTimers()
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        saveStateToPrefs()
+        super.onUserLeaveHint()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        saveStateToPrefs()
+        if (isBackgroundActivity) {
+            webViewClient?.getWebView()?.pauseTimers()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            System.gc()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         webViewClient?.saveState(outState)
@@ -351,6 +404,35 @@ class MainActivity : ComponentActivity() {
 
     private fun loadUrl(url: String) {
         webViewClient?.loadUrl(url)
+    }
+
+    // ADR-0021: load recovered URL if doing process-death recovery, else startUrl.
+    private fun loadInitialUrl(webView: android.webkit.WebView) {
+        if (isProcessDeathRecovery && !savedUrlForRecovery.isNullOrEmpty()) {
+            val url = savedUrlForRecovery!!
+            webViewClient?.pageLoadCompleteCallback = {
+                if (savedScrollYForRecovery > 0) {
+                    webViewClient?.getWebView()?.scrollTo(0, savedScrollYForRecovery)
+                }
+                prefs.edit().remove("saved_url").remove("saved_scroll_y").apply()
+            }
+            if (isOnline.value) {
+                loadUrl(url)
+            }
+        } else {
+            loadStartUrl()
+        }
+    }
+
+    // ADR-0021: persist last URL + scroll Y so process-death recovery works.
+    private fun saveStateToPrefs() {
+        val url = webViewClient?.getCurrentUrl() ?: return
+        val scrollY = webViewClient?.getWebView()?.scrollY ?: 0
+        prefs.edit().apply {
+            putString("saved_url", url)
+            putInt("saved_scroll_y", scrollY)
+            apply()
+        }
     }
 }
 

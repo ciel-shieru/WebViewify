@@ -56,6 +56,10 @@ open class HardenedWebViewClient(
 
     fun getCurrentUrl(): String? = currentUrl
 
+    // ADR-0021: one-shot callback invoked once after the next successful page load.
+    // Used by MainActivity's process-death recovery to apply saved scroll Y.
+    var pageLoadCompleteCallback: (() -> Unit)? = null
+
     fun setWebView(webView: WebView) {
         this.webView = webView
     }
@@ -207,6 +211,11 @@ open class HardenedWebViewClient(
             currentUrl = url
             Log.d(TAG, "Page finished (origin=${safeHost(url)})")
             setOnLoadingStateChanged(loading = false, error = null)
+        }
+        val callback = pageLoadCompleteCallback
+        if (callback != null) {
+            pageLoadCompleteCallback = null
+            callback()
         }
     }
 
