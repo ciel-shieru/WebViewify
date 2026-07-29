@@ -70,6 +70,21 @@ These are non-negotiable. Violations will break the app's security model:
 - **No Custom Tabs or deep-links (ADR-0006)** — `androidx.browser` dependency removed. No `ACTION_VIEW`/`BROWSABLE`/`autoVerify` intent filters. `MainActivity` ignores `intent.data` and always loads `startUrl`. The `appLinks` and `customTabs` config keys are rejected by validation. Verify containment with `./gradlew verifyConnectionContainment`.
 - **Iframe origins must be allowlisted (ADR-0007)** — Non-main-frame navigations share the same `allowedOrigins`. Third-party iframe origins (CDNs, OAuth, etc.) must appear in `site.allowedOrigins` or the iframe will be blocked.
 
+## No Sensitive or Identifiable Information in Code
+
+This repository is public. NEVER commit sensitive or identifiable information to source code. This includes, but is not limited to:
+
+- **Secrets** — API keys, tokens, passwords, certificates, fingerprints, private keys.
+- **Domains** — Real domain names, hostnames, URLs (including in comments, logs, or test data).
+- **IP addresses** — Any hardcoded IPs (IPv4, IPv6, internal, or external).
+- **Directory paths** — Hardcoded paths that reveal filesystem structure or identify a user/host.
+- **Directory/file names** — Names that disclose identifiable information about the deployer, target, or environment.
+- **Organization/user identifiers** — Any real names, email addresses, account names, or other PII.
+- **Network configuration** — Real ports, subnets, CIDR ranges, DNS entries.
+- **Any other information** the agent deems unsuitable for public disclosure.
+
+Use placeholders (`example.com`, `0.0.0.0`, `/path/to/…`, `<SECRET>`, etc.), config-driven values, or environment variables instead.
+
 ## Config Schema (abbreviated)
 
 Full schema in `docs/adr/0001-secure-android-webview-template-apps.md`. Key sections:
