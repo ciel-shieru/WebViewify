@@ -16,7 +16,7 @@ The Android platform's dynamic color API (`WindowInsetsControllerCompat.setSyste
 
 This ADR decides:
 
-- **How page colors are captured** — native `WebView.capturePicture()` pixel sampling vs. JavaScript-based extraction vs. HTML meta tags.
+- **How page colors are captured** — native `PixelCopy.request()` pixel sampling vs. JavaScript-based extraction vs. HTML meta tags.
 - **How system bar colors are rendered** — Compose gradient overlay composables vs. platform `setStatusBarColor`/`setNavigationBarColor` API vs. platform dynamic color API.
 - **When sampling occurs** — page load only vs. scroll-based vs. frame-rate.
 - **How icon appearance adapts** — luminance-based auto-detection vs. fixed light/dark icons.
@@ -33,7 +33,7 @@ This ADR does not decide:
 
 - **No JS-native bridge**: ADR-0001's security model prohibits `addJavascriptInterface` and discourages JS-native communication. The color extraction mechanism must not introduce a new JS bridge.
 - **Independent top/bottom colors**: The feature requires different colors for the status bar and navigation bar, derived from the topmost and bottommost colors of the visible viewport. The platform API does not support this.
-- **Performance**: `capturePicture()` + Bitmap drawing is expensive. Sampling frequency must minimize overhead. Page-load only was selected over scroll-based tracking.
+- **Performance**: PixelCopy captures a Bitmap from the composited framebuffer. Sampling frequency must minimize overhead. Page-load only was selected over scroll-based tracking.
 - **Contrast safety**: System bar icons must remain legible against the gradient background. Icon appearance must adapt to sampled color brightness.
 - **Opt-in**: The feature incurs a per-page-load cost. Apps with known color schemes or running on low-end devices should be able to opt out.
 - **No new permissions**: The implementation must not require additional Android permissions.
@@ -41,15 +41,15 @@ This ADR does not decide:
 
 ## Decision
 
-We will use **native pixel sampling** via `WebView.capturePicture()` to extract the topmost and bottommost pixel colors from the visible WebView viewport on each page load, render **Compose gradient overlay composables** in the system bar regions, and **auto-adapt icon appearance** based on a luminance threshold of the sampled colors. The feature is gated behind an opt-in `nativeUi.systemBarGradient` config key (default `false`).
+We will use **native pixel sampling** via `PixelCopy.request(Window, Rect, Bitmap, Listener, Handler)` to extract the topmost and bottommost pixel colors from the visible WebView viewport on each page load, render **Compose gradient overlay composables** in the system bar regions, and **auto-adapt icon appearance** based on a luminance threshold of the sampled colors. The feature is gated behind an opt-in `nativeUi.systemBarGradient` config key (default `false`).
 
-The sampling runs on a background thread to avoid UI jank. A callback-based hook on `HardenedWebViewClient.onPageFinished` triggers extraction — no subclassing or JS bridge is involved. If extraction fails, the feature falls back to the existing static black system bars.
+PixelCopy is inherently asynchronous — the callback fires on a `Handler` posted to the main looper, avoiding background-thread complexity. A callback-based hook on `HardenedWebViewClient.onPageFinished` triggers extraction — no subclassing or JS bridge is involved. If extraction fails, the feature falls back to the existing static black system bars.
 
 ## Rationale
 
 ### Native pixel sampling over JavaScript
 
-`capturePicture()` renders the full visible WebView viewport into a `Picture`, which is drawn to a `Bitmap` and sampled for pixel colors at coordinates `(0, Y-top)` and `(X, Y-bottom)`. This is purely native, requires no `evaluateJavascript`, and produces colors that faithfully represent what is visible on screen — including CSS gradients, inline backgrounds, and images.
+`PixelCopy.request(Window, Rect, Bitmap, Listener, Handler)` captures pixels from the window's composited framebuffer into a `Bitmap` for sampling at coordinates `(0, Y-top)` and `(X, Y-bottom)`. The WebView region within the window is located via `getLocationInWindow()`. Unlike the deprecated `capturePicture()`, PixelCopy captures the hardware-composited result — CSS gradients, composited layers, and images are all present in the captured bitmap. This approach requires no `evaluateJavascript`.
 
 JavaScript-based approaches (`getComputedStyle(document.body)`, `<meta name="theme-color">`) are unreliable: body background color ignores nested elements, headers and footers, and inline styles. The `theme-color` meta tag is optional and represents the author's intent, not the actual rendered content.
 
@@ -59,7 +59,7 @@ The Android `setStatusBarColor` / `setNavigationBarColor` API accepts a single s
 
 ### Page-load-only sampling over scroll-based
 
-The user requirement is "on page load only." Scroll-based sampling (`OnScrollChangedContainerScrollViewCallback`) would invoke `capturePicture()` frequently — an expensive operation that causes measurable jank. Page-load-only sampling occurs once per navigation, runs on a background thread, and is sufficient for the common use case (static page color schemes change on navigation, not during scroll).
+The user requirement is "on page load only." Scroll-based sampling (`OnScrollChangedContainerScrollViewCallback`) would invoke `PixelCopy.request()` frequently — an expensive operation that causes measurable jank. Page-load-only sampling occurs once per navigation on the main looper's event queue, and is sufficient for the common use case (static page color schemes change on navigation, not during scroll).
 
 ### Luminance-based icon adaptation over fixed appearance
 
@@ -100,7 +100,7 @@ Use `evaluateJavascript("getComputedStyle(document.body).backgroundColor")` or r
 Sample colors on every scroll event using `WebView.OnScrollChangedContainerScrollViewCallback` (API 36+) or a custom scroll listener.
 
 **Pros:** Colors update as the user scrolls — top/bottom colors would reflect the current viewport in real time.
-**Cons:** Prohibitively expensive — `capturePicture()` per scroll event causes jank. API 36+ only (minSdk is 26). Undocumented APIs on older versions are blocked by platform restrictions.
+**Cons:** Prohibitively expensive — `PixelCopy.request()` per scroll event causes jank. API 36+ only (minSdk is 26). Undocumented APIs on older versions are blocked by platform restrictions.
 **Decision:** Rejected. Page-load-only sampling is sufficient and has negligible overhead compared to scroll-based.
 
 ### Option D: Chromium `onCreateSystemUiOverlay()`
@@ -115,14 +115,14 @@ Delegate system bar color to the WebView internals via the Chromium-only `onCrea
 
 | Concern | Impact | Mitigation |
 |---------|--------|------------|
-| `capturePicture()` overhead | Low | Runs on background thread. Once per page load only. Bitmap recycled immediately. No persistent storage. |
+| PixelCopy Bitmap allocation | Low | PixelCopy is asynchronous. Once per page load only. Bitmap recycled immediately on callback. No persistent storage. |
 | Pixel data from WebView | None | Reduced to two ARGB `Int` values. No pixel array persisted or transmitted. |
 | Window contrast enforcement disabled | Low | `isStatusBarContrastEnforced = false` is purely visual. Feature is opt-in. |
 | Icon appearance manipulation | None | `isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars` are visual settings. |
 | No JS evaluation | — | Purely native. No `evaluateJavascript`, `addJavascriptInterface`, or JS bridge. |
-| No new permissions | — | `capturePicture()`, window APIs, Compose gradients require no additional permissions. |
+| No new permissions | — | `PixelCopy.request()`, window APIs, Compose gradients require no additional permissions. |
 | Pre-API 29 degradation | Low | Contrast enforcement cannot be disabled. Platform scrim may interfere with gradient. Feature does not crash. |
-| Null / blank `Picture` | None | Fallback to static black (`0xFF000000`) preserves current behavior. |
+| PixelCopy failure codes | None | Non-success codes (`ERROR_SOURCE_INVALID`, `ERROR_DESTINATION_INVALID`, `ERROR_TIMEOUT`, `ERROR_UNKNOWN`, `ERROR_SOURCE_NO_DATA`) fallback to static black (`0xFF000000`) preserving current behavior. |
 
 ## Consequences
 
@@ -130,13 +130,15 @@ Delegate system bar color to the WebView internals via the Chromium-only `onCrea
 
 - System bars blend visually with the page content, eliminating the disconnect between OS chrome and WebView content.
 - No JS bridge required — the security model (ADR-0001) is preserved.
+- Modern, hardware-accelerated PixelCopy API replaces the deprecated `capturePicture()` — better composited-content accuracy.
+- Callback fires asynchronously on the main looper — no manual thread management.
 - Icon colors adapt automatically to sampled brightness, maintaining contrast.
 - Opt-in — no impact on apps that don't enable the feature.
 - Compose gradient overlay is declarative and testable — no changes to the WebView hardening chain.
 
 ### Negative
 
-- Per-page-load Bitmap allocation (~10MB on typical displays) adds GC pressure.
+- Per-page-load Bitmap allocation (~10MB on typical displays) adds GC pressure. PixelCopy allocates the bitmap before the capture.
 - Pre-API 29 devices see degraded results (platform scrim interferes with gradient).
 - One new config key under `nativeUi` — requires dual-template sync (ADR-0005).
 - Feature is limited to portrait/single-display layouts — foldables with mid-window status bars are a future enhancement.
@@ -152,7 +154,8 @@ Delegate system bar color to the WebView internals via the Chromium-only `onCrea
 - ADR-0001: Secure Lightweight Android WebView Template Apps (security model, no JS-native bridges)
 - ADR-0005: Stub Build Gradle for Generated Modules (dual-template sync requirement)
 - ADR-0015: Jetpack Compose WebView Client Wiring Regression (F-33: clients attached explicitly)
-- [Android `WebView.capturePicture()`](https://developer.android.com/reference/android/webkit/WebView#capturePicture())
+- [Android `PixelCopy`](https://developer.android.com/reference/android/view/PixelCopy)
+- [Android `View.getLocationInWindow()`](https://developer.android.com/reference/android/view/View#getLocationInWindow(int%5B%5D))
 - [Android `WindowInsetsControllerCompat`](https://developer.android.com/reference/androidx/core/view/WindowInsetsControllerCompat)
 - [Android `Window.isStatusBarContrastEnforced`](https://developer.android.com/reference/android/view/Window#isStatusBarContrastEnforced())
 - [Compose `Brush.verticalGradient`](https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/Brush)
