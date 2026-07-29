@@ -202,9 +202,10 @@ class MainActivity : ComponentActivity() {
         webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
         // ADR-0022: wire the color-sampling callback on page load.
+        // PixelCopy requires the Activity context for window-level capture.
         if (isSystemBarGradientEnabled) {
             webViewClient?.onPageLoadCompleteForSampling = { webView ->
-                SystemBarColorSampler.sample(webView) { result ->
+                SystemBarColorSampler.sample(this, webView) { result ->
                     result.onSuccess { colors ->
                         sampledColorsState.value = colors
                         applySystemBarAppearance(colors)

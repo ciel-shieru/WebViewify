@@ -1,9 +1,13 @@
 package app.webview.ui
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Picture
+import android.graphics.Rect
+import android.os.Handler
 import android.util.Log
+import android.view.PixelCopy
+import android.view.PixelCopy.OnPixelCopyFinishedListener
 import android.webkit.WebView
 import androidx.annotation.ColorInt
 
@@ -35,43 +39,73 @@ private fun relativeLuminance(@ColorInt color: Int): Float {
 object SystemBarColorSampler {
 
     private const val TAG = "SystemBarColorSampler"
-    private val FALLBACK_BLACK = 0xFF000000.toInt()
 
     private const val SAMPLE_ROWS = 4
     private const val SAMPLE_COLS = 4
 
-    @Suppress("DEPRECATION")
+    /**
+     * Samples top/bottom pixel colors from the WebView using PixelCopy.
+     *
+     * WebView renders via a hardware compositor, so the deprecated
+     * `capturePicture()` approach misses composited content. PixelCopy
+     * captures the window's composited framebuffer, including WebView
+     * content, making it the accurate modern replacement.
+     *
+     * The Activity parameter is required because PixelCopy operates at the
+     * window surface level. The WebView parameter identifies the region within
+     * the window to sample.
+     *
+     * @param activity the Activity that owns the WebView
+     * @param webView the WebView whose visible pixels to sample
+     * @param callback fires on the caller's thread (no Handler passed) with the sampled colors
+     */
     fun sample(
+        activity: Activity,
         webView: WebView,
         callback: (Result<SampledBarColors>) -> Unit
     ) {
-        Thread {
-            val result: Result<SampledBarColors> = try {
-                val picture = webView.capturePicture()
-                if (picture == null || picture.width <= 0 || picture.height <= 0) {
-                    Log.w(TAG, "capturePicture returned null or empty")
-                    Result.failure(IllegalArgumentException("Empty picture"))
-                } else {
-                    val width = picture.width
-                    val height = picture.height
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    try {
-                        picture.draw(android.graphics.Canvas(bitmap))
-                        val topColor = sampleRegion(bitmap, width, height, isTop = true)
-                        val bottomColor = sampleRegion(bitmap, width, height, isTop = false)
-                        Result.success(SampledBarColors(topColor, bottomColor))
-                    } finally {
-                        bitmap.recycle()
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Color sampling failed", e)
-                Result.failure(e)
-            }
+        val location = IntArray(2)
+        webView.getLocationInWindow(location)
+        val srcWidth = webView.width
+        val srcHeight = webView.height
 
-            // Post callback to main thread since it modifies Compose state.
-            webView.post { callback(result) }
-        }.start()
+        if (srcWidth <= 0 || srcHeight <= 0) {
+            Log.w(TAG, "WebView has zero dimensions")
+            callback(Result.failure(IllegalArgumentException("WebView has zero dimensions")))
+            return
+        }
+
+        val srcRect = Rect(
+            location[0],
+            location[1],
+            location[0] + srcWidth,
+            location[1] + srcHeight
+        )
+
+        val bitmap = Bitmap.createBitmap(
+            srcWidth,
+            srcHeight,
+            Bitmap.Config.ARGB_8888
+        )
+
+        val listener = OnPixelCopyFinishedListener { result ->
+            try {
+                if (result != PixelCopy.SUCCESS) {
+                    Log.w(TAG, "PixelCopy failed: $result")
+                    callback(Result.failure(IllegalArgumentException("PixelCopy failed: $result")))
+                } else {
+                    val topColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = true)
+                    val bottomColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = false)
+                    callback(Result.success(SampledBarColors(topColor, bottomColor)))
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        val handler = Handler(activity.mainLooper)
+
+        PixelCopy.request(activity.window, srcRect, bitmap, listener, handler)
     }
 
     @ColorInt
@@ -84,7 +118,7 @@ object SystemBarColorSampler {
         val counts: MutableMap<Int, Int> = HashMap()
 
         val rowStart = if (isTop) 0 else height - SAMPLE_ROWS
-        val colEnd = minOf(SAMPLE_COLS.coerceAtMost(width), width)
+        val colEnd = minOf(SAMPLE_COLS, width)
 
         for (y in rowStart until (rowStart + SAMPLE_ROWS).coerceAtMost(height)) {
             for (x in 0 until colEnd) {
@@ -95,7 +129,7 @@ object SystemBarColorSampler {
         }
 
         var maxCount = 0
-        var bestColor: Int = FALLBACK_BLACK
+        var bestColor: Int = 0xFF000000.toInt()
         for ((color, count) in counts) {
             if (count > maxCount) {
                 maxCount = count
