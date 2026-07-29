@@ -1,0 +1,158 @@
+# ADR 0022: Dynamic System Bar Gradient — Page-Color Blending for Status and Navigation Bars
+
+Status: Proposed
+
+Date: 2026-07-30
+
+## Context
+
+WebViewify apps currently render system bars (status bar, navigation bar) with a fixed `#000000` (pure black) background, controlled by `Theme.WebViewRuntime` in `values/themes.xml`. The app already uses `enableEdgeToedge()` — the WebView draws under both system bars, and the platform applies a translucent scrim over them.
+
+Many web pages display distinct background colors across their visible viewport — a green header, a brown footer, a white content area. The fixed-black system bars create a jarring visual disconnect between the OS chrome and the page content.
+
+The Android platform's dynamic color API (`WindowInsetsControllerCompat.setSystemBarAppearance` or direct `window.setStatusBarColor()` / `setNavigationBarColor()`) only supports a single solid color for each bar — there is no API to set a gradient or different colors per bar. ADR-0022 introduces a Compose-based approach that draws gradient overlays in the system bar regions, sourced from the actual pixel colors of the current page.
+
+### Scope
+
+This ADR decides:
+
+- **How page colors are captured** — native `WebView.capturePicture()` pixel sampling vs. JavaScript-based extraction vs. HTML meta tags.
+- **How system bar colors are rendered** — Compose gradient overlay composables vs. platform `setStatusBarColor`/`setNavigationBarColor` API vs. platform dynamic color API.
+- **When sampling occurs** — page load only vs. scroll-based vs. frame-rate.
+- **How icon appearance adapts** — luminance-based auto-detection vs. fixed light/dark icons.
+- **Opt-in model** — per-app config key gated under `nativeUi`.
+
+This ADR does not decide:
+
+- Gradient alpha transitions, color interpolation, or exact composable rendering — these are implementation details.
+- Foldable device handling (mid-window status bars) — out of scope for the initial implementation.
+- Any changes to `enableEdgeToEdge()` behavior or the existing `windowInsetsPadding` chain.
+- How the offline screen's theme is affected — it remains unaffected by this feature.
+
+## Decision Drivers
+
+- **No JS-native bridge**: ADR-0001's security model prohibits `addJavascriptInterface` and discourages JS-native communication. The color extraction mechanism must not introduce a new JS bridge.
+- **Independent top/bottom colors**: The feature requires different colors for the status bar and navigation bar, derived from the topmost and bottommost colors of the visible viewport. The platform API does not support this.
+- **Performance**: `capturePicture()` + Bitmap drawing is expensive. Sampling frequency must minimize overhead. Page-load only was selected over scroll-based tracking.
+- **Contrast safety**: System bar icons must remain legible against the gradient background. Icon appearance must adapt to sampled color brightness.
+- **Opt-in**: The feature incurs a per-page-load cost. Apps with known color schemes or running on low-end devices should be able to opt out.
+- **No new permissions**: The implementation must not require additional Android permissions.
+- **Graceful degradation**: The feature must not crash or break the WebView when capture fails, on pre-API 29 devices, or when the page is blank.
+
+## Decision
+
+We will use **native pixel sampling** via `WebView.capturePicture()` to extract the topmost and bottommost pixel colors from the visible WebView viewport on each page load, render **Compose gradient overlay composables** in the system bar regions, and **auto-adapt icon appearance** based on a luminance threshold of the sampled colors. The feature is gated behind an opt-in `nativeUi.systemBarGradient` config key (default `false`).
+
+The sampling runs on a background thread to avoid UI jank. A callback-based hook on `HardenedWebViewClient.onPageFinished` triggers extraction — no subclassing or JS bridge is involved. If extraction fails, the feature falls back to the existing static black system bars.
+
+## Rationale
+
+### Native pixel sampling over JavaScript
+
+`capturePicture()` renders the full visible WebView viewport into a `Picture`, which is drawn to a `Bitmap` and sampled for pixel colors at coordinates `(0, Y-top)` and `(X, Y-bottom)`. This is purely native, requires no `evaluateJavascript`, and produces colors that faithfully represent what is visible on screen — including CSS gradients, inline backgrounds, and images.
+
+JavaScript-based approaches (`getComputedStyle(document.body)`, `<meta name="theme-color">`) are unreliable: body background color ignores nested elements, headers and footers, and inline styles. The `theme-color` meta tag is optional and represents the author's intent, not the actual rendered content.
+
+### Compose gradient overlay over platform API
+
+The Android `setStatusBarColor` / `setNavigationBarColor` API accepts a single solid color per bar. It cannot produce a gradient or blend two colors independently. Compose gradient composables using `Brush.verticalGradient` fill the exact space created by `windowInsetsPadding(systemBars)`, producing a smooth visual blend between the sampled color and a dark scrim at each bar's outer edge.
+
+### Page-load-only sampling over scroll-based
+
+The user requirement is "on page load only." Scroll-based sampling (`OnScrollChangedContainerScrollViewCallback`) would invoke `capturePicture()` frequently — an expensive operation that causes measurable jank. Page-load-only sampling occurs once per navigation, runs on a background thread, and is sufficient for the common use case (static page color schemes change on navigation, not during scroll).
+
+### Luminance-based icon adaptation over fixed appearance
+
+Icon colors (white or dark) are set globally for both bars via `WindowInsetsControllerCompat.isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars`. Fixed light or dark icons would create low contrast on certain page colors. A luminance threshold (average luminance > 0.5 → dark icons; ≤ 0.5 → white icons) auto-adapts to the sampled colors, maintaining legibility across different page color schemes.
+
+### Opt-in config over always-on
+
+The per-page-load Bitmap allocation (up to ~10MB on a 1080×2400 display) adds GC pressure. The feature benefits interactive, multi-page websites — static sites or apps with known color schemes may not benefit. An opt-in key lets deployers enable the feature selectively.
+
+## Alternatives Considered
+
+### Status Quo: Fixed Black System Bars
+
+Current behavior: both system bars render with `#000000` background and white icons (via `setAppearanceLightStatusBars = false`, `setAppearanceLightNavigationBars = false`). System bars receive a translucent scrim from the platform's `enableEdgeToEdge()`.
+
+**Pros:** No runtime cost, no new config complexity, works on all API levels.
+**Cons:** Visual disconnect between system bars and page content.
+**Decision:** Retained as the default. The gradient feature is opt-in.
+
+### Option A: Single Color via `setStatusBarColor` / `setNavigationBarColor`
+
+Set each bar's color to the sampled top/bottom color using the platform API directly. No gradient — each bar is a solid color.
+
+**Pros:** Simpler — no Compose composables needed. Leverages platform rendering.
+**Cons:** Solid color creates a harsh border between the bar and the page. No visual blending at bar edges. Does not satisfy the requirement for "blending" the colors.
+**Decision:** Rejected. The Compose gradient overlay produces a visually superior result with smooth alpha transitions.
+
+### Option B: JavaScript-Based Color Extraction
+
+Use `evaluateJavascript("getComputedStyle(document.body).backgroundColor")` or read `<meta name="theme-color">` to determine page colors.
+
+**Pros:** No Bitmap allocation — only a small JS return value.
+**Cons:** Violates the spirit of ADR-0001's "no JS-native bridges" constraint. Inaccurate — `body` background does not represent visible header/footer colors. `theme-color` meta tag is optional. JS evaluation can fail or return CSS colors that don't match the actual rendered color on screen.
+**Decision:** Rejected. Native pixel sampling is more accurate and security-compliant.
+
+### Option C: Scroll-Based Color Sampling
+
+Sample colors on every scroll event using `WebView.OnScrollChangedContainerScrollViewCallback` (API 36+) or a custom scroll listener.
+
+**Pros:** Colors update as the user scrolls — top/bottom colors would reflect the current viewport in real time.
+**Cons:** Prohibitively expensive — `capturePicture()` per scroll event causes jank. API 36+ only (minSdk is 26). Undocumented APIs on older versions are blocked by platform restrictions.
+**Decision:** Rejected. Page-load-only sampling is sufficient and has negligible overhead compared to scroll-based.
+
+### Option D: Chromium `onCreateSystemUiOverlay()`
+
+Delegate system bar color to the WebView internals via the Chromium-only `onCreateSystemUiOverlay()` extension.
+
+**Pros:** Platform-aware color extraction, potentially optimized by the Chromium renderer.
+**Cons:** API not available in `android.webkit.WebChromeClient`. Uses a single color for all bars.
+**Decision:** Rejected. API not available on Android WebView.
+
+## Security Analysis
+
+| Concern | Impact | Mitigation |
+|---------|--------|------------|
+| `capturePicture()` overhead | Low | Runs on background thread. Once per page load only. Bitmap recycled immediately. No persistent storage. |
+| Pixel data from WebView | None | Reduced to two ARGB `Int` values. No pixel array persisted or transmitted. |
+| Window contrast enforcement disabled | Low | `isStatusBarContrastEnforced = false` is purely visual. Feature is opt-in. |
+| Icon appearance manipulation | None | `isAppearanceLightStatusBars` / `isAppearanceLightNavigationBars` are visual settings. |
+| No JS evaluation | — | Purely native. No `evaluateJavascript`, `addJavascriptInterface`, or JS bridge. |
+| No new permissions | — | `capturePicture()`, window APIs, Compose gradients require no additional permissions. |
+| Pre-API 29 degradation | Low | Contrast enforcement cannot be disabled. Platform scrim may interfere with gradient. Feature does not crash. |
+| Null / blank `Picture` | None | Fallback to static black (`0xFF000000`) preserves current behavior. |
+
+## Consequences
+
+### Positive
+
+- System bars blend visually with the page content, eliminating the disconnect between OS chrome and WebView content.
+- No JS bridge required — the security model (ADR-0001) is preserved.
+- Icon colors adapt automatically to sampled brightness, maintaining contrast.
+- Opt-in — no impact on apps that don't enable the feature.
+- Compose gradient overlay is declarative and testable — no changes to the WebView hardening chain.
+
+### Negative
+
+- Per-page-load Bitmap allocation (~10MB on typical displays) adds GC pressure.
+- Pre-API 29 devices see degraded results (platform scrim interferes with gradient).
+- One new config key under `nativeUi` — requires dual-template sync (ADR-0005).
+- Feature is limited to portrait/single-display layouts — foldables with mid-window status bars are a future enhancement.
+
+### Neutral
+
+- Not a replacement for `<meta name="theme-color">` — this renders a visual gradient; the platform's theme-color handling via `enableEdgeToEdge()` is unaffected.
+- Offline screen is unaffected — gradient only renders when the WebView is visible and a color sample exists.
+- The `windowInsetsPadding(systemBars)` chain (per AGENTS.md and ADR-0012) is not modified; the gradient composables fill the space the padding already created.
+
+## References
+
+- ADR-0001: Secure Lightweight Android WebView Template Apps (security model, no JS-native bridges)
+- ADR-0005: Stub Build Gradle for Generated Modules (dual-template sync requirement)
+- ADR-0015: Jetpack Compose WebView Client Wiring Regression (F-33: clients attached explicitly)
+- [Android `WebView.capturePicture()`](https://developer.android.com/reference/android/webkit/WebView#capturePicture())
+- [Android `WindowInsetsControllerCompat`](https://developer.android.com/reference/androidx/core/view/WindowInsetsControllerCompat)
+- [Android `Window.isStatusBarContrastEnforced`](https://developer.android.com/reference/android/view/Window#isStatusBarContrastEnforced())
+- [Compose `Brush.verticalGradient`](https://developer.android.com/reference/kotlin/androidx/compose/ui/graphics/Brush)
