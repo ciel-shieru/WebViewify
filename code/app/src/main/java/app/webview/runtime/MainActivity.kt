@@ -1,5 +1,6 @@
 package app.webview.runtime
 
+import android.os.Build
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.SharedPreferences
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowInsetsCompat
@@ -61,6 +63,9 @@ import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
 import app.webview.security.UserDataManager
+import app.webview.ui.SampledBarColors
+import app.webview.ui.SystemBarColorSampler
+import app.webview.ui.SystemBarGradientOverlay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -97,6 +102,13 @@ class MainActivity : ComponentActivity() {
     private var savedUrlForRecovery: String? = null
     private var savedScrollYForRecovery: Int = 0
     private var isProcessDeathRecovery = false
+
+    // ADR-0022: system bar gradient state — sampled colors rendered by
+    // SystemBarGradientOverlay. MutableState so Compose observes recomposition.
+    private val sampledColorsState = mutableStateOf<SampledBarColors?>(null)
+    private var isSystemBarGradientEnabled = false
+    private var statusBarHeightDp: Dp = 0.dp
+    private var navBarHeightDp: Dp = 0.dp
 
     // F-17 per ADR-0017: the ActivityResultLauncher for POST_NOTIFICATIONS is
     // registered here and handed to PushNotificationManager at construction
@@ -169,6 +181,7 @@ class MainActivity : ComponentActivity() {
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
         isClearDataAffordanceEnabled = getFromAppConfigBoolean("NATIVE_UI_CLEAR_DATA_AFFORDANCE", false)
         isOfflineScreenEnabled = getFromAppConfigBoolean("NATIVE_UI_OFFLINE_SCREEN", true)
+        isSystemBarGradientEnabled = getFromAppConfigBoolean("NATIVE_UI_SYSTEM_BAR_GRADIENT", false)
         isBackgroundActivity = getFromAppConfigBoolean("NATIVE_UI_BACKGROUND_ACTIVITY", true)
         isRestoreLastUrlAfterClose = getFromAppConfigBoolean("NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE", true)
 
@@ -188,6 +201,21 @@ class MainActivity : ComponentActivity() {
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
         webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
+        // ADR-0022: wire the color-sampling callback on page load.
+        if (isSystemBarGradientEnabled) {
+            webViewClient?.onPageLoadCompleteForSampling = { webView ->
+                SystemBarColorSampler.sample(webView) { result ->
+                    result.onSuccess { colors ->
+                        sampledColorsState.value = colors
+                        applySystemBarAppearance(colors)
+                    }
+                    result.exceptionOrNull()?.let {
+                        it.printStackTrace()
+                    }
+                }
+            }
+        }
+
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         // F-22 per ADR-0018: start the connectivity monitor. The monitor
@@ -204,6 +232,14 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
 
+        // ADR-0022: read system bar heights from the window in pixels then convert to dp.
+        // Uses ViewCompat.getRootWindowInsets for API 26+ compatibility.
+        val windowInsets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
+        statusBarHeightDp = (windowInsets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
+            ?: 0).run { (this / resources.displayMetrics.density).dp }
+        navBarHeightDp = (windowInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
+            ?: 0).run { (this / resources.displayMetrics.density).dp }
+
         setContent {
             val coroutineScope = rememberCoroutineScope()
             val successMessage = stringResource(R.string.clear_site_data_success)
@@ -211,6 +247,7 @@ class MainActivity : ComponentActivity() {
             val userDataMgr = userDataManager
             val webViewRef = webViewClient?.getWebView()
             val snackbarHostState = webViewClient?.snackbarHostState
+            val sampledColors = sampledColorsState.value
 
             WebViewComposeContent(
                 webViewClient = webViewClient!!,
@@ -221,6 +258,10 @@ class MainActivity : ComponentActivity() {
                 clearDataAffordanceEnabled = isClearDataAffordanceEnabled,
                 isOnline = isOnline.value,
                 offlineScreenEnabled = isOfflineScreenEnabled,
+                systemBarGradientEnabled = isSystemBarGradientEnabled,
+                sampledColors = sampledColors,
+                statusBarHeight = statusBarHeightDp,
+                navBarHeight = navBarHeightDp,
                 onRetryLoad = { loadStartUrl() },
                 onClearSiteDataRequested = { showClearDataDialog = true },
                 onWebViewReady = { webView ->
@@ -287,6 +328,35 @@ class MainActivity : ComponentActivity() {
         if (monitor.isOnline) {
             monitor.forceOffline()
             isOnline.value = false
+        }
+    }
+
+    /**
+     * ADR-0022: apply the dynamic system bar appearance using WindowInsetsControllerCompat.
+     * Icon appearance is determined by the luminance of the sampled colors. Contrast
+     * enforcement is disabled so the gradient overlay draws without platform scrim
+     * interference on API 29+.
+     */
+    @Suppress("DEPRECATION")
+    private fun applySystemBarAppearance(colors: SampledBarColors) {
+        val controller = androidx.core.view.WindowInsetsControllerCompat(
+            window, window.decorView
+        )
+        controller.isAppearanceLightStatusBars = colors.topIsLight
+        controller.isAppearanceLightNavigationBars = colors.bottomIsLight
+        // Disable contrast enforcement so the gradient draws without scrim interference.
+        // This is only effective on API 29+. Uses reflection for API 34+ methods.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { ic ->
+                try {
+                    ic.javaClass.getMethod("setStatusBarContrastEnforced", Boolean::class.javaPrimitiveType)
+                        .invoke(ic, false)
+                    ic.javaClass.getMethod("setNavigationBarContrastEnforced", Boolean::class.javaPrimitiveType)
+                        .invoke(ic, false)
+                } catch (_: Exception) {
+                    // Ignore if methods are unavailable
+                }
+            }
         }
     }
 
@@ -460,6 +530,10 @@ fun WebViewComposeContent(
     clearDataAffordanceEnabled: Boolean,
     isOnline: Boolean,
     offlineScreenEnabled: Boolean,
+    systemBarGradientEnabled: Boolean,
+    sampledColors: SampledBarColors?,
+    statusBarHeight: Dp,
+    navBarHeight: Dp,
     onRetryLoad: () -> Unit,
     onClearSiteDataRequested: () -> Unit,
     onWebViewReady: (android.webkit.WebView) -> Unit
@@ -483,19 +557,14 @@ fun WebViewComposeContent(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.systemBars)
+        modifier = Modifier.fillMaxSize()
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars)
                 .windowInsetsPadding(WindowInsets.ime)
         ) {
-            // F-22 per ADR-0018: when offline, show the offline screen
-            // (centered text + retry button) instead of the WebView. The
-            // WebView is still constructed and hardened (so reconnection
-            // is instant) but is hidden behind the offline composable.
             if (offlineScreenEnabled && !isOnline) {
                 OfflineScreen(
                     onRetry = onRetryLoad,
@@ -510,10 +579,6 @@ fun WebViewComposeContent(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            // F-31 per ADR-0020: restore saved WebView state
-                            // (scroll, history, form data) after config change
-                            // or process-death recovery. Guarded by size() > 0
-                            // to avoid stale-Bundle restores on fresh launch.
                             if (webViewState.size() > 0) {
                                 restoreState(webViewState)
                             }
@@ -531,6 +596,24 @@ fun WebViewComposeContent(
                         webChromeClient.onWebViewAttached(webView)
                     }
                 )
+            }
+        }
+
+        // ADR-0022: system bar gradient overlay when enabled and colors are sampled.
+        if (systemBarGradientEnabled) {
+            sampledColors?.let { colors ->
+                Box(
+                    modifier = Modifier.matchParentSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    SystemBarGradientOverlay(
+                        topColor = colors.topColor,
+                        bottomColor = colors.bottomColor,
+                        statusBarHeight = statusBarHeight,
+                        navigationBarHeight = navBarHeight,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 

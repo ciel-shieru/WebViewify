@@ -50,6 +50,7 @@ data class NativeUiConfig(
     val offlineScreen: Boolean = true,
     val pipEnabled: Boolean = false,
     val clearDataAffordance: Boolean = false,
+    val systemBarGradient: Boolean = false,
     val backgroundActivity: Boolean = true,
     val restoreLastUrlAfterClose: Boolean = true
 )

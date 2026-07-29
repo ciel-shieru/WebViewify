@@ -1,6 +1,6 @@
 # ADR 0022: Dynamic System Bar Gradient — Page-Color Blending for Status and Navigation Bars
 
-Status: Proposed
+Status: Accepted
 
 Date: 2026-07-30
 

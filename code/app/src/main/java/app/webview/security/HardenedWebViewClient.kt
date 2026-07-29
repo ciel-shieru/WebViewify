@@ -60,6 +60,11 @@ open class HardenedWebViewClient(
     // Used by MainActivity's process-death recovery to apply saved scroll Y.
     var pageLoadCompleteCallback: (() -> Unit)? = null
 
+    // ADR-0022: one-shot callback invoked after each page load for system bar
+    // gradient color sampling. The callback receives the WebView for pixel
+    // sampling; it is invoked after onPageFinished completes normally.
+    var onPageLoadCompleteForSampling: ((WebView) -> Unit)? = null
+
     fun setWebView(webView: WebView) {
         this.webView = webView
     }
@@ -217,6 +222,7 @@ open class HardenedWebViewClient(
             pageLoadCompleteCallback = null
             callback()
         }
+        onPageLoadCompleteForSampling?.invoke(view)
     }
 
     override fun onReceivedSslError(

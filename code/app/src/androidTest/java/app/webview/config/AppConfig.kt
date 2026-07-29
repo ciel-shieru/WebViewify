@@ -25,6 +25,7 @@ object AppConfig {
     const val NATIVE_UI_TOP_BAR: Boolean = false
     const val NATIVE_UI_PULL_TO_REFRESH: Boolean = true
     const val NATIVE_UI_OFFLINE_SCREEN: Boolean = true
+    const val NATIVE_UI_SYSTEM_BAR_GRADIENT: Boolean = false
 
     const val WEBVIEW_JAVASCRIPT_ENABLED: Boolean = true
     const val WEBVIEW_DOM_STORAGE_ENABLED: Boolean = true

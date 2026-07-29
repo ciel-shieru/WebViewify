@@ -136,6 +136,7 @@ object ConfigParser {
             offlineScreen = castBoolOrNull(map["offlineScreen"]) ?: true,
             pipEnabled = castBoolOrNull(map["pipEnabled"]) ?: false,
             clearDataAffordance = castBoolOrNull(map["clearDataAffordance"]) ?: false,
+            systemBarGradient = castBoolOrNull(map["systemBarGradient"]) ?: false,
             backgroundActivity = castBoolOrNull(map["backgroundActivity"]) ?: true,
             restoreLastUrlAfterClose = castBoolOrNull(map["restoreLastUrlAfterClose"]) ?: true
         )
