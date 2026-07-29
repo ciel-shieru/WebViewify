@@ -51,10 +51,14 @@ class NetworkConnectivityMonitor(
                 mainHandler.post { onConnectivityRestored() }
             }
             override fun onLost(network: Network) {
-                isOnline = false
+                if (cm.activeNetwork == null) {
+                    isOnline = false
+                }
             }
             override fun onUnavailable() {
-                isOnline = false
+                if (cm.activeNetwork == null) {
+                    isOnline = false
+                }
             }
         }
         callback = cb
