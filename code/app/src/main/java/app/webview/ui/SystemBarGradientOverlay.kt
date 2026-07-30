@@ -7,12 +7,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 
 @Composable
-fun SystemBarGradientOverlay(
+fun SystemBarSolidOverlay(
     @ColorInt topColor: Int,
     @ColorInt bottomColor: Int,
     statusBarHeight: Dp,
@@ -29,34 +28,14 @@ fun SystemBarGradientOverlay(
             val statusPx = statusBarHeight.toPx()
             val navPx = navigationBarHeight.toPx()
 
-            // Status bar gradient: opaque at top edge, transparent at content boundary.
             if (statusPx > 0) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            statusColor.copy(alpha = 0.8f),
-                            statusColor.copy(alpha = 0f)
-                        ),
-                        startY = 0f,
-                        endY = statusPx
-                    ),
-                    size = Size(size.width, statusPx)
-                )
+                drawRect(color = statusColor, size = Size(size.width, statusPx))
             }
 
-            // Navigation bar gradient: opaque at bottom edge, transparent at content boundary.
             if (navPx > 0) {
-                val navY = size.height - navPx
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            navColor.copy(alpha = 0f),
-                            navColor.copy(alpha = 0.8f)
-                        ),
-                        startY = navY,
-                        endY = size.height
-                    ),
-                    topLeft = Offset(0f, navY),
+                    color = navColor,
+                    topLeft = Offset(0f, size.height - navPx),
                     size = Size(size.width, navPx)
                 )
             }

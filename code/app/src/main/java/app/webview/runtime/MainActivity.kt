@@ -67,7 +67,7 @@ import app.webview.security.SafeBrowsingHelper
 import app.webview.security.UserDataManager
 import app.webview.ui.SampledBarColors
 import app.webview.ui.SystemBarColorSampler
-import app.webview.ui.SystemBarGradientOverlay
+import app.webview.ui.SystemBarSolidOverlay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
     private var isProcessDeathRecovery = false
 
     // ADR-0022: system bar gradient state — sampled colors rendered by
-    // SystemBarGradientOverlay. MutableState so Compose observes recomposition.
+    // SystemBarSolidOverlay. MutableState so Compose observes recomposition.
     private val sampledColorsState = mutableStateOf<SampledBarColors?>(null)
     private var isSystemBarGradientEnabled = false
 
@@ -608,7 +608,7 @@ fun WebViewComposeContent(
                     modifier = Modifier.matchParentSize(),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    SystemBarGradientOverlay(
+                    SystemBarSolidOverlay(
                         topColor = colors.topColor,
                         bottomColor = colors.bottomColor,
                         statusBarHeight = statusBarHeight,

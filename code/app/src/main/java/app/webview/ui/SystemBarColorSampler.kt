@@ -19,10 +19,6 @@ data class SampledBarColors(
     val bottomIsLight: Boolean = relativeLuminance(bottomColor) > 0.5f
 }
 
-/**
- * Relative luminance per WCAG 2.0 (sRGB). Uses the linearized (non-gamma-corrected)
- * component values to produce a perceptual brightness in the range [0, 1].
- */
 private fun relativeLuminance(@ColorInt color: Int): Float {
     val red = Color.red(color) / 255f
     val green = Color.green(color) / 255f
@@ -42,35 +38,22 @@ object SystemBarColorSampler {
 
     private const val SAMPLE_ROWS = 4
     private const val SAMPLE_COLS = 4
+    // Delay after onPageFinished to let the compositor finish rendering.
+    private const val PAGE_READY_DELAY_MS = 300L
 
     /**
-     * Samples top/bottom pixel colors from the WebView using PixelCopy.
-     *
-     * WebView renders via a hardware compositor, so the deprecated
-     * `capturePicture()` approach misses composited content. PixelCopy
-     * captures the window's composited framebuffer, including WebView
-     * content, making it the accurate modern replacement.
-     *
-     * The Activity parameter is required because PixelCopy operates at the
-     * window surface level. The WebView parameter identifies the region within
-     * the window to sample.
-     *
      * @param activity the Activity that owns the WebView
      * @param webView the WebView whose visible pixels to sample
-     * @param callback fires on the caller's thread (no Handler passed) with the sampled colors
+     * @param callback fires on the main thread with the sampled colors
      */
     fun sample(
         activity: Activity,
         webView: WebView,
         callback: (Result<SampledBarColors>) -> Unit
     ) {
-        // Post to main looper to ensure WebView layout has completed.
-        // onPageFinished fires from a WebView-internal thread which may call
-        // getLocationInWindow() before the main thread finalizes layout,
-        // producing zero or stale coordinates.
         val handler = Handler(activity.mainLooper)
 
-        handler.post {
+        handler.postDelayed({
             val location = IntArray(2)
             webView.getLocationInWindow(location)
             val srcWidth = webView.width
@@ -79,7 +62,7 @@ object SystemBarColorSampler {
             if (srcWidth <= 0 || srcHeight <= 0) {
                 Log.w(TAG, "WebView has zero dimensions")
                 callback(Result.failure(IllegalArgumentException("WebView has zero dimensions")))
-                return@post
+                return@postDelayed
             }
 
             val srcRect = Rect(
@@ -111,7 +94,7 @@ object SystemBarColorSampler {
             }
 
             PixelCopy.request(activity.window, srcRect, bitmap, listener, handler)
-        }
+        }, PAGE_READY_DELAY_MS)
     }
 
     @ColorInt
