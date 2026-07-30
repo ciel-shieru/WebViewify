@@ -23,23 +23,28 @@ The plugin is an `includeBuild` composite — no separate `:plugin:jar` step nee
 # Generate app modules from apps/*/config.yaml → generated/<slug>/
 ./gradlew generateWebViewApps --no-daemon
 
-# Build debug APKs for ALL generated apps (root-level compose)
-./gradlew assembleDebug --no-daemon
-
-# Build a specific app's debug APK
-./gradlew :generated:<slug>:assembleDebug --no-daemon
+# Build debug build for main app (used by all templated apps)
+./gradlew :code:app:assembleDebug --no-daemon
 
 # Unit tests (plugin + code/app + generated modules)
 ./gradlew test --no-daemon
 
+# Lint (aborts on error)
+./gradlew lint --no-daemon
+
 # E2E instrumentation tests (requires connected device/emulator running API 37)
 ./gradlew connectedAndroidTest --no-daemon
 
-# Lint (aborts on error)
-./gradlew lint --no-daemon
+# Build a specific app's debug APK
+./gradlew :generated:<slug>:assembleDebug --no-daemon
+
+# Build debug APKs for ALL generated apps (root-level compose)
+./gradlew assembleDebug --no-daemon
 ```
 
-Full CI pipeline order: `validateWebViewAppConfigs` → `lint` → `assembleDebug` → `test`.
+Development task order to verify app level changes: `:code:app:compileDebugKotlin` → `lint` → `test`
+
+Full CI pipeline (e.g. GitHub Actions) order, or to verify changes with larger scope than `code/app`: `validateWebViewAppConfigs` → `:code:app:assembleDebug` → `lint` → `test` → `assembleDebug`.
 
 ### Release builds
 
