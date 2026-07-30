@@ -62,7 +62,8 @@ open class HardenedWebViewClient(
 
     // ADR-0022: one-shot callback invoked after each page load for system bar
     // gradient color sampling. The callback receives the WebView for pixel
-    // sampling; it is invoked after onPageFinished completes normally.
+    // sampling. Invoked after onPageFinished and onPageCommitVisible
+    // (ADR-0023: covers SPA/PWA in-page navigations).
     var onPageLoadCompleteForSampling: ((WebView) -> Unit)? = null
 
     fun setWebView(webView: WebView) {
@@ -222,6 +223,19 @@ open class HardenedWebViewClient(
             pageLoadCompleteCallback = null
             callback()
         }
+        onPageLoadCompleteForSampling?.invoke(view)
+    }
+
+    /**
+     * ADR-0023: override for SPA/PWA navigation detection.
+     * `onHistoryChanged` was removed at API 35+. `onPageCommitVisible` fires
+     * when the WebView renders a new visual page, which covers SPA navigations
+     * via `history.pushState`, `history.replaceState`, and hash fragment changes.
+     * Fires with no URL deduplication; the caller-side delay provides natural
+     * throttling and last-writer-wins semantics.
+     */
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        super.onPageCommitVisible(view, url)
         onPageLoadCompleteForSampling?.invoke(view)
     }
 

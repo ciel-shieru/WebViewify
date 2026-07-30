@@ -68,6 +68,7 @@ import app.webview.security.UserDataManager
 import app.webview.ui.SampledBarColors
 import app.webview.ui.SystemBarColorSampler
 import app.webview.ui.SystemBarSolidOverlay
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -201,18 +202,19 @@ class MainActivity : ComponentActivity() {
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
         webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
-        // ADR-0022: wire the color-sampling callback on page load.
+        // ADR-0022 / ADR-0023: wire the color-sampling callback on page load.
         // PixelCopy requires the Activity context for window-level capture.
+        // The 300ms delay lets the compositor finish rendering; bound to
+        // lifecycleScope so it auto-cancels on Activity destruction.
         if (isSystemBarGradientEnabled) {
             webViewClient?.onPageLoadCompleteForSampling = { webView ->
-                SystemBarColorSampler.sample(this, webView) { result ->
-                    result.onSuccess { colors ->
-                        sampledColorsState.value = colors
-                        applySystemBarAppearance(colors)
-                    }
-                    result.exceptionOrNull()?.let {
-                        it.printStackTrace()
-                    }
+                lifecycleScope.launch {
+                    delay(300L)
+                    SystemBarColorSampler.sample(this@MainActivity, webView)
+                        .onSuccess { colors ->
+                            sampledColorsState.value = colors
+                            applySystemBarAppearance(colors)
+                        }
                 }
             }
         }

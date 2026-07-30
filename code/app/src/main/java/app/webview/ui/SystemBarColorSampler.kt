@@ -10,6 +10,9 @@ import android.view.PixelCopy
 import android.view.PixelCopy.OnPixelCopyFinishedListener
 import android.webkit.WebView
 import androidx.annotation.ColorInt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 data class SampledBarColors(
     @ColorInt val topColor: Int,
@@ -36,104 +39,93 @@ object SystemBarColorSampler {
 
     private const val TAG = "SystemBarColorSampler"
 
-    private const val SAMPLE_ROWS = 4
-    private const val SAMPLE_COLS = 4
-    // Delay after onPageFinished to let the compositor finish rendering.
-    private const val PAGE_READY_DELAY_MS = 300L
+    /**
+     * Capture a single pixel from the WebView region via PixelCopy.
+     *
+     * @param activity the Activity that owns the WebView
+     * @param rect a 1×1 Rect in window coordinates specifying the pixel to sample
+     * @return [Result.success] with the ARGB pixel integer, or [Result.failure] if PixelCopy fails
+     */
+    @Suppress("DEPRECATION")
+    suspend fun capturePixel(activity: Activity, rect: Rect): Result<Int> =
+        suspendCancellableCoroutine { cont ->
+            val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            val listener = OnPixelCopyFinishedListener { result ->
+                val outcome = if (result == PixelCopy.SUCCESS) {
+                    Result.success(bitmap.getPixel(0, 0))
+                } else {
+                    Result.failure(IllegalArgumentException("PixelCopy failed: $result"))
+                }
+                cont.resume(outcome) { }
+                bitmap.recycle()
+            }
+            PixelCopy.request(
+                activity.window,
+                rect,
+                bitmap,
+                listener,
+                Handler(activity.mainLooper)
+            )
+            cont.invokeOnCancellation { bitmap.recycle() }
+        }
 
     /**
+     * Sample the top-center and bottom-center pixels of the WebView in parallel.
+     *
+     * Returns two simultaneous 1×1 PixelCopy requests: one for the topmost middle pixel
+     * and one for the bottommost middle pixel. This replaces the full-viewport bitmap
+     * approach, reducing allocation from ~10 MB to ~16 bytes total.
+     *
      * @param activity the Activity that owns the WebView
      * @param webView the WebView whose visible pixels to sample
-     * @param callback fires on the main thread with the sampled colors
+     * @return [Result.success] with [SampledBarColors], or [Result.failure] if sampling fails
      */
-    fun sample(
-        activity: Activity,
-        webView: WebView,
-        callback: (Result<SampledBarColors>) -> Unit
-    ) {
-        val handler = Handler(activity.mainLooper)
+    suspend fun sample(activity: Activity, webView: WebView): Result<SampledBarColors> {
+        val location = IntArray(2)
+        webView.getLocationInWindow(location)
+        val srcWidth = webView.width
+        val srcHeight = webView.height
 
-        handler.postDelayed({
-            val location = IntArray(2)
-            webView.getLocationInWindow(location)
-            val srcWidth = webView.width
-            val srcHeight = webView.height
+        if (srcWidth <= 0 || srcHeight <= 0) {
+            Log.w(TAG, "WebView has zero dimensions")
+            return Result.failure(IllegalArgumentException("WebView has zero dimensions"))
+        }
 
-            if (srcWidth <= 0 || srcHeight <= 0) {
-                Log.w(TAG, "WebView has zero dimensions")
-                callback(Result.failure(IllegalArgumentException("WebView has zero dimensions")))
-                return@postDelayed
-            }
+        val cx = location[0] + srcWidth / 2
+        val topY = location[1]
+        val bottomY = location[1] + srcHeight - 1
 
-            val srcRect = Rect(
-                location[0],
-                location[1],
-                location[0] + srcWidth,
-                location[1] + srcHeight
-            )
+        val topRect = Rect(cx, topY, cx + 1, topY + 1)
+        val bottomRect = Rect(cx, bottomY, cx + 1, bottomY + 1)
 
-            val bitmap = Bitmap.createBitmap(
-                srcWidth,
-                srcHeight,
-                Bitmap.Config.ARGB_8888
-            )
+        return try {
+            coroutineScope {
+                val topResult = async { capturePixel(activity, topRect) }
+                val bottomResult = async { capturePixel(activity, bottomRect) }
 
-            val listener = OnPixelCopyFinishedListener { result ->
-                try {
-                    if (result != PixelCopy.SUCCESS) {
-                        Log.w(TAG, "PixelCopy failed: $result")
-                        callback(Result.failure(IllegalArgumentException("PixelCopy failed: $result")))
-                    } else {
-                        val topColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = true)
-                        val bottomColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = false)
-                        callback(Result.success(SampledBarColors(topColor, bottomColor)))
+                val topPixel = topResult.await()
+                val bottomPixel = bottomResult.await()
+
+                when {
+                    topPixel.isSuccess && bottomPixel.isSuccess -> {
+                        Result.success(SampledBarColors(
+                            topColor = topPixel.getOrNull()!!,
+                            bottomColor = bottomPixel.getOrNull()!!
+                        ))
                     }
-                } finally {
-                    bitmap.recycle()
+                    else -> {
+                        val failedBy = buildString {
+                            if (topPixel.isFailure) append("top-capture; ")
+                            if (bottomPixel.isFailure) append("bottom-capture; ")
+                        }
+                        Log.w(TAG, "PixelCopy failed: $failedBy")
+                        Result.failure(IllegalArgumentException("PixelCopy failed: $failedBy"))
+                    }
                 }
             }
-
-            PixelCopy.request(activity.window, srcRect, bitmap, listener, handler)
-        }, PAGE_READY_DELAY_MS)
-    }
-
-    @ColorInt
-    private fun sampleRegion(
-        bitmap: Bitmap,
-        width: Int,
-        height: Int,
-        isTop: Boolean
-    ): Int {
-        val counts: MutableMap<Int, Int> = HashMap()
-
-        val rowStart = if (isTop) 0 else height - SAMPLE_ROWS
-        val colEnd = minOf(SAMPLE_COLS, width)
-
-        for (y in rowStart until (rowStart + SAMPLE_ROWS).coerceAtMost(height)) {
-            for (x in 0 until colEnd) {
-                val pixel = bitmap.getPixel(x, y)
-                val simplified = simplifyColor(pixel)
-                counts[simplified] = (counts[simplified] ?: 0) + 1
-            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Sampling error", e)
+            Result.failure(e)
         }
-
-        var maxCount = 0
-        var bestColor: Int = 0xFF000000.toInt()
-        for ((color, count) in counts) {
-            if (count > maxCount) {
-                maxCount = count
-                bestColor = color
-            }
-        }
-        return bestColor
-    }
-
-    @ColorInt
-    private fun simplifyColor(@ColorInt color: Int): Int {
-        val alpha = Color.alpha(color)
-        val red = (Color.red(color) / 16) * 16
-        val green = (Color.green(color) / 16) * 16
-        val blue = (Color.blue(color) / 16) * 16
-        return Color.argb(alpha, red, green, blue)
     }
 }
