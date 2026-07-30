@@ -81,7 +81,7 @@ data class WebViewAppConfig(
     val app: AppConfig,
     val site: SiteConfig,
     val webView: WebViewConfig = WebViewConfig(),
-    val permissions: List<String> = listOf("internet"),
+    val permissions: List<String> = emptyList(),
     val pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
     val passkeys: PasskeysConfig = PasskeysConfig(),
     val nativeUi: NativeUiConfig = NativeUiConfig(),

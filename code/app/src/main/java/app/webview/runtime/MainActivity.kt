@@ -251,16 +251,20 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, backCallback)
 
-        // F-22 per ADR-0018: start the connectivity monitor. The monitor
-        // registers the `NetworkCallback` and updates its `isOnline` field;
-        // a small loop below propagates the field to the Compose `MutableState`
-        // so the offline screen reflects real connectivity state.
-        connectivityMonitor = NetworkConnectivityMonitor(
-            connectivityManager = getSystemService(ConnectivityManager::class.java),
-            onConnectivityRestored = { loadStartUrl() },
-        ).also { monitor ->
-            monitor.start()
-            isOnline.value = monitor.isOnline
+        // F-22 per ADR-0018, ADR-0028: start the connectivity monitor only
+        // when the offline screen is enabled. The generated manifest auto-derives
+        // ACCESS_NETWORK_STATE from nativeUi.offlineScreen, so the permission is
+        // present whenever isOfflineScreenEnabled is true. This guard ensures we
+        // never call ConnectivityManager.registerDefaultNetworkCallback() when
+        // the manifest lacks the permission (which would throw SecurityException).
+        if (isOfflineScreenEnabled) {
+            connectivityMonitor = NetworkConnectivityMonitor(
+                connectivityManager = getSystemService(ConnectivityManager::class.java),
+                onConnectivityRestored = { loadStartUrl() },
+            ).also { monitor ->
+                monitor.start()
+                isOnline.value = monitor.isOnline
+            }
         }
 
         enableEdgeToEdge()

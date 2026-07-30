@@ -13,17 +13,20 @@ class ManifestGenerator {
         }
 
         val permList = mapPermissions(config.permissions)
-        // F-22 per ADR-0018: always emit ACCESS_NETWORK_STATE. It is a
-        // normal (auto-granted, not runtime) permission required by
-        // ConnectivityManager.getActiveNetwork() and
-        // registerDefaultNetworkCallback(). ACCESS_LOCAL_NETWORK is
-        // intentionally NOT emitted (per ADR-0008 §20 behavioural-gate
-        // review; no current config talks to LAN devices).
-        val mergedPerms = (permList + "android.permission.ACCESS_NETWORK_STATE").distinct()
+        // ADR-0028: no assumed permissions. Auto-derive ACCESS_NETWORK_STATE
+        // when offlineScreen is enabled — ConnectivityManager can't function
+        // without it, and it's a normal (auto-granted) permission with no
+        // security risk.
+        val derivedPerms = if (config.nativeUi.offlineScreen) {
+            listOf("android.permission.ACCESS_NETWORK_STATE")
+        } else {
+            emptyList()
+        }
+        val mergedPerms = (permList + derivedPerms).distinct()
         val permissions = if (mergedPerms.isNotEmpty()) {
             mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
         } else {
-            "    <uses-permission android:name=\"android.permission.INTERNET\" />"
+            ""
         }
 
         val pipFeature = if (config.nativeUi.pipEnabled) {

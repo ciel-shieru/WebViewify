@@ -19,7 +19,7 @@ class ConfigValidatorTest {
         mixedContentMode: String = "never",
         passkeysEnabled: Boolean = false,
         relyingPartyId: String? = null,
-        permissions: List<String> = listOf("internet"),
+        permissions: List<String> = emptyList(),
         pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
         webView: WebViewConfig = WebViewConfig(mixedContentMode = mixedContentMode),
         nativeUi: NativeUiConfig = NativeUiConfig(),

@@ -75,7 +75,7 @@ object ConfigParser {
         val webView = parseWebViewConfig(castMapOrNull(root["webView"]))
         val permissions = castListOrNull(root["permissions"])
             ?.map { castStringNotNull(it) }
-            ?: listOf("internet")
+            ?: emptyList()
 
         val pushNotifications = parsePushNotificationsConfig(castMapOrNull(root["pushNotifications"]))
         val passkeys = parsePasskeysConfig(castMapOrNull(root["passkeys"]))

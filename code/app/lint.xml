@@ -9,8 +9,15 @@
          and the audit's security posture forbids the GMS dependency. -->
     <issue id="CredentialDependency" severity="ignore" />
     <!-- Newer-version suggestions are advisory; the version catalog is curated via
-         the upgrade commit (ADR-0010) and a follow-up bump will move junit5,
-         mockito, kotlinx-serialization, and snakeyaml in a single change. -->
+          the upgrade commit (ADR-0010) and a follow-up bump will move junit5,
+          mockito, kotlinx-serialization, and snakeyaml in a single change. -->
     <issue id="NewerVersionAvailable" severity="ignore" />
     <issue id="GradleDependency" severity="ignore" />
+    <!-- ADR-0028: code/app's manifest has no permissions. ACCESS_NETWORK_STATE is
+         auto-derived in the generated manifest when nativeUi.offlineScreen is true.
+         The code/app module is a template, not a deployable APK, so the missing
+         permission is a false positive. -->
+    <issue id="MissingPermission">
+        <ignore path="**/NetworkConnectivityMonitor.kt" />
+    </issue>
 </lint>

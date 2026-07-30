@@ -153,7 +153,7 @@ class ConfigParserTest {
             assertEquals(listOf("https://example.com"), config.site.allowedOrigins)
             assertEquals(emptyList<String>(), config.site.allowedSchemes)
 
-            assertEquals(listOf("internet"), config.permissions)
+            assertEquals(emptyList<String>(), config.permissions)
 
             assertTrue(config.webView.javaScriptEnabled)
             assertTrue(config.webView.domStorageEnabled)
@@ -395,9 +395,9 @@ class ConfigParserTest {
         }
 
         @Test
-        fun `missing permissions uses default internet`() {
+        fun `missing permissions defaults to empty list`() {
             val config = ConfigParser.parse(minimalConfig)
-            assertEquals(listOf("internet"), config.permissions)
+            assertEquals(emptyList<String>(), config.permissions)
         }
 
         @Test

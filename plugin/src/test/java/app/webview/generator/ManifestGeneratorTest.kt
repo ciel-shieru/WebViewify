@@ -126,4 +126,130 @@ class ManifestGeneratorTest {
             )
         }
     }
+
+    // =====================================================================
+    // ADR-0028: No assumed permissions
+    // =====================================================================
+    @Nested
+    @DisplayName("ADR-0028: permission declarations")
+    inner class PermissionDeclarations {
+
+        @Test
+        @DisplayName("empty permissions + offlineScreen=true auto-derives ACCESS_NETWORK_STATE only")
+        fun `offlineScreen auto-derives network state`() {
+            val manifest = ManifestGenerator().generate(
+                WebViewAppConfig(
+                    app = AppConfig("Test", "app.webview.test", "1.0", 1),
+                    site = SiteConfig(
+                        startUrl = "https://example.com/",
+                        allowedOrigins = listOf("https://example.com")
+                    ),
+                    permissions = emptyList(),
+                    nativeUi = NativeUiConfig(offlineScreen = true)
+                )
+            )
+
+            assertTrue(
+                manifest.contains("android.permission.ACCESS_NETWORK_STATE"),
+                "Generated manifest must auto-derive ACCESS_NETWORK_STATE when offlineScreen=true:\n$manifest"
+            )
+            assertFalse(
+                manifest.contains("android.permission.INTERNET"),
+                "Generated must NOT declare INTERNET when permissions list is empty:\n$manifest"
+            )
+        }
+
+        @Test
+        @DisplayName("empty permissions + offlineScreen=false emits no permissions")
+        fun `no permissions when all empty`() {
+            val manifest = ManifestGenerator().generate(
+                WebViewAppConfig(
+                    app = AppConfig("Test", "app.webview.test", "1.0", 1),
+                    site = SiteConfig(
+                        startUrl = "https://example.com/",
+                        allowedOrigins = listOf("https://example.com")
+                    ),
+                    permissions = emptyList(),
+                    nativeUi = NativeUiConfig(offlineScreen = false)
+                )
+            )
+
+            assertFalse(
+                manifest.contains("<uses-permission"),
+                "Generated manifest must have no permissions:\n$manifest"
+            )
+        }
+
+        @Test
+        @DisplayName("internet in permissions emits INTERNET")
+        fun `internet permission declared`() {
+            val manifest = ManifestGenerator().generate(
+                WebViewAppConfig(
+                    app = AppConfig("Test", "app.webview.test", "1.0", 1),
+                    site = SiteConfig(
+                        startUrl = "https://example.com/",
+                        allowedOrigins = listOf("https://example.com")
+                    ),
+                    permissions = listOf("internet"),
+                    nativeUi = NativeUiConfig(offlineScreen = false)
+                )
+            )
+
+            assertTrue(
+                manifest.contains("android.permission.INTERNET"),
+                "Generated manifest must declare INTERNET from permissions list:\n$manifest"
+            )
+        }
+
+        @Test
+        @DisplayName("camera in permissions plus offlineScreen=true emits both")
+        fun `permission and derived permission combined`() {
+            val manifest = ManifestGenerator().generate(
+                WebViewAppConfig(
+                    app = AppConfig("Test", "app.webview.test", "1.0", 1),
+                    site = SiteConfig(
+                        startUrl = "https://example.com/",
+                        allowedOrigins = listOf("https://example.com")
+                    ),
+                    permissions = listOf("internet", "camera"),
+                    nativeUi = NativeUiConfig(offlineScreen = true)
+                )
+            )
+
+            assertTrue(
+                manifest.contains("android.permission.INTERNET"),
+                "Generated manifest must declare INTERNET:\n$manifest"
+            )
+            assertTrue(
+                manifest.contains("android.permission.CAMERA"),
+                "Generated manifest must declare CAMERA:\n$manifest"
+            )
+            assertTrue(
+                manifest.contains("android.permission.ACCESS_NETWORK_STATE"),
+                "Generated manifest must auto-derive ACCESS_NETWORK_STATE:\n$manifest"
+            )
+        }
+
+        @Test
+        @DisplayName("ACCESS_NETWORK_STATE not duplicated when in both permissions and offlineScreen")
+        fun `network state not duplicated`() {
+            val manifest = ManifestGenerator().generate(
+                WebViewAppConfig(
+                    app = AppConfig("Test", "app.webview.test", "1.0", 1),
+                    site = SiteConfig(
+                        startUrl = "https://example.com/",
+                        allowedOrigins = listOf("https://example.com")
+                    ),
+                    permissions = listOf("network_state"),
+                    nativeUi = NativeUiConfig(offlineScreen = true)
+                )
+            )
+
+            val count = manifest.split("android.permission.ACCESS_NETWORK_STATE").size - 1
+            assertTrue(
+                count == 1,
+                "Generated manifest must contain exactly one ACCESS_NETWORK_STATE, found $count:\n$manifest"
+            )
+        }
+    }
 }

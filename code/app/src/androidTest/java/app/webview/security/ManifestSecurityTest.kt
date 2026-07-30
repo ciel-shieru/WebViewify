@@ -1,4 +1,4 @@
-// ADR-0001-MAN-01: Only INTERNET permission in base manifest
+// ADR-0028-MAN-01: No permissions in base manifest
 // ADR-0001-MAN-02: usesCleartextTraffic is false
 // ADR-0001-MAN-03: allowBackup is false
 // ADR-0001-MAN-04: debuggable is false in release
@@ -37,13 +37,14 @@ class ManifestSecurityTest {
         get() = packageInfo.applicationInfo
 
     @Test
-    fun testOnlyInternetPermission() {
+    fun testNoPermissionsInBaseManifest() {
         val requestedPermissions = packageInfo.requestedPermissions?.toList() ?: emptyList()
 
-        assertTrue("INTERNET permission must be declared",
-            requestedPermissions.contains("android.permission.INTERNET"))
+        assertTrue("Base manifest must declare no permissions. " +
+                "ADR-0028: all permissions must be YAML-driven. Found: $requestedPermissions",
+            requestedPermissions.isEmpty())
 
-        val disallowedPermissions = setOf(
+        val dangerousPermissions = setOf(
             "android.permission.CAMERA",
             "android.permission.RECORD_AUDIO",
             "android.permission.ACCESS_FINE_LOCATION",
@@ -54,9 +55,9 @@ class ManifestSecurityTest {
             "android.permission.READ_PHONE_STATE"
         )
 
-        val actualDisallowed = requestedPermissions intersect disallowedPermissions
-        assertTrue("Base manifest must only have INTERNET (no dangerous permissions). " +
-                "Found disallowed: $actualDisallowed", actualDisallowed.isEmpty())
+        val actualDangerous = requestedPermissions intersect dangerousPermissions
+        assertTrue("Base manifest must have no dangerous permissions. Found: $actualDangerous",
+            actualDangerous.isEmpty())
     }
 
     @Test
