@@ -89,163 +89,22 @@ if (appsDir.isDirectory) {
 
 fun bootstrapGeneratedBuildFile(dir: File, slug: String, appId: String, versionCode: Int, versionName: String) {
     val slugName = appId.substringAfterLast(".", slug)
-
-    dir.toPath().resolve("build.gradle.kts").toFile().writeText("""
-plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-}
-
-// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
-
-tasks.configureEach {
-    if (name !in listOf("cleanBeforeAssemble", "cleanApkName_${slug}")) {
+    val proguardPath = file("code/app/proguard-rules.pro").absolutePath
+    val generateDependency = """tasks.configureEach {
+    if (name !in listOf("cleanBeforeAssemble", "cleanApkName_${slugName}")) {
         dependsOn(":generateWebViewApps")
     }
 }
+"""
 
-tasks.register("cleanBeforeAssemble") {
-    description = "Cleans build outputs before assemble"
-    group = "build"
-    doLast {
-        val buildDir = file("build")
-        if (buildDir.exists()) {
-            buildDir.deleteRecursively()
-            logger.lifecycle("Cleaned build output")
-        }
-    }
-}
+    val content = file("templates/build.gradle.kts.template").readText()
+        .replace("{{GENERATE_DEPENDENCY}}", generateDependency)
+        .replace("{{APP_ID}}", appId)
+        .replace("{{VERSION_CODE}}", versionCode.toString())
+        .replace("{{VERSION_NAME}}", versionName)
+        .replace("{{SLUG_NAME}}", slugName)
+        .replace("{{KEY_ALIAS_FALLBACK}}", "")
+        .replace("{{PROGUARD_PATH}}", proguardPath)
 
-afterEvaluate {
-    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-
-    val cleanApkName = tasks.register("cleanApkName_${slug}") {
-        doLast {
-            val apkDir = file("build/outputs/apk/release")
-            if (apkDir.exists()) {
-                apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
-                    val slugDir = file("build/outputs/apk/$slugName")
-                    slugDir.mkdirs()
-                    val newName = "${appId}-" + apk.name.substringAfterLast("-")
-                        .removeSuffix(".apk") + ".apk"
-                    val targetPath = slugDir.path + "/" + newName
-                    apk.copyTo(file(targetPath), overwrite = true)
-                }
-            }
-        }
-    }
-
-    tasks.findByName("assembleRelease")?.finalizedBy(cleanApkName)
-}
-
-android {
-    namespace = "app.webview.runtime"
-    compileSdk = 37
-    buildFeatures {
-        compose = true
-        // F-12 per ADR-0018: enable BuildConfig so MainActivity can
-        // reference BuildConfig.DEBUG for the WebView debugging gate.
-        buildConfig = true
-    }
-
-    defaultConfig {
-        applicationId = "$appId"
-        minSdk = 26
-        targetSdk = 37
-        versionCode = $versionCode
-        versionName = "$versionName"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    signingConfigs {
-        create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "build/signing.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
-        }
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            isDebuggable = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "${rootDir.absolutePath}/code/app/proguard-rules.pro"
-            )
-            signingConfig = signingConfigs.getByName("release")
-        }
-        debug {
-            isDebuggable = true
-            applicationIdSuffix = ".debug"
-        }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        }
-    }
-
-    packaging {
-        resources {
-            excludes += listOf(
-                "META-INF/LICENSE.md",
-                "META-INF/LICENSE-notice.md",
-                "META-INF/DEPENDENCIES",
-                "META-INF/*.kotlin_module"
-            )
-        }
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
-
-    lint {
-        abortOnError = true
-        checkReleaseBuilds = true
-    }
-}
-
-dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.webkit)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.swiperefreshlayout)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.activity)
-
-    // Jetpack Compose BOM for version alignment
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.material3)
-    implementation(libs.compose.runtime)
-    implementation(libs.compose.foundation)
-    implementation(libs.compose.ui.viewbinding)
-    implementation(libs.androidx.activity.compose)
-
-    testImplementation(libs.junit5.jupiter)
-    testImplementation(libs.junit5.vintage)
-    testImplementation(libs.junit.platform.launcher)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.test.rules)
-    androidTestImplementation(libs.androidx.test.ext.junit)
-}
-
-tasks.withType<Test> {
-    useJUnitPlatform()
-    jvmArgs(
-        "-XX:+EnableDynamicAgentLoading",
-        "-Djdk.attach.allowAttachSelf=true",
-    )
-}
-""".trimIndent() + "\n")
+    dir.toPath().resolve("build.gradle.kts").toFile().writeText(content)
 }

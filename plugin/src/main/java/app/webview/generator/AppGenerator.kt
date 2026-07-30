@@ -48,159 +48,51 @@ class AppGenerator(
 
     private fun generateBuildGradleInline(dir: File, config: WebViewAppConfig, slug: String, slugName: String, appId: String) {
         val buildFile = File(dir, "build.gradle.kts")
+        val proguardPath = projectRoot.resolve("code/app/proguard-rules.pro").absolutePath
 
-        val javaSrcDir = projectRoot.resolve("code/app/src/main/java").absolutePath
-        val proguardRules = projectRoot.resolve("code/app/proguard-rules.pro").absolutePath
-
-        val content = """plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-}
-
-// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
-
-tasks.register("cleanBeforeAssemble") {
-    description = "Cleans build outputs before assemble"
-    group = "build"
-    doLast {
-        val buildDir = file("build")
-        if (buildDir.exists()) {
-            buildDir.deleteRecursively()
-            logger.lifecycle("Cleaned build output")
-        }
-    }
-}
-
-afterEvaluate {
-    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-
-    val cleanApkName = tasks.register("cleanApkName_${slugName}") {
-        doLast {
-            val apkDir = file("build/outputs/apk/release")
-            if (apkDir.exists()) {
-                apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
-                    val slugDir = file("build/outputs/apk/$slugName")
-                    slugDir.mkdirs()
-                    val newName = "${appId}-" + apk.name.substringAfterLast("-")
-                        .removeSuffix(".apk") + ".apk"
-                    val targetPath = slugDir.path + "/" + newName
-                    apk.copyTo(file(targetPath), overwrite = true)
-                }
-            }
-        }
-    }
-
-    tasks.findByName("assembleRelease")?.finalizedBy(cleanApkName)
-}
-
-android {
-    namespace = "app.webview.runtime"
-    compileSdk = 37
-    buildFeatures {
-        compose = true
-        // F-12 per ADR-0018: enable BuildConfig so MainActivity can
-        // reference BuildConfig.DEBUG for the WebView debugging gate.
-        buildConfig = true
-    }
-
-    defaultConfig {
-        applicationId = "$appId"
-        minSdk = 26
-        targetSdk = 37
-        versionCode = ${config.app.versionCode}
-        versionName = "${config.app.versionName}"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-
-    signingConfigs {
-        create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "build/signing.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS") ?: "${config.signing.keyAlias}"
-            keyPassword = System.getenv("KEY_PASSWORD")
-        }
-    }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            isDebuggable = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "$proguardRules"
-            )
-            signingConfig = signingConfigs.getByName("release")
-        }
-        debug {
-            isDebuggable = true
-            applicationIdSuffix = ".debug"
-        }
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        }
-    }
-
-    packaging {
-        resources {
-            excludes += listOf(
-                "META-INF/LICENSE.md",
-                "META-INF/LICENSE-notice.md",
-                "META-INF/DEPENDENCIES",
-                "META-INF/*.kotlin_module"
-            )
-        }
-        jniLibs {
-            useLegacyPackaging = true
-        }
-    }
-
-    lint {
-        abortOnError = true
-        checkReleaseBuilds = true
-    }
-}
-
-dependencies {
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.activity)
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.material)
-    implementation(libs.androidx.webkit)
-    implementation(libs.androidx.credentials)
-    implementation(libs.androidx.swiperefreshlayout)
-
-    // Jetpack Compose BOM for version alignment
-    implementation(platform(libs.compose.bom))
-    implementation(libs.compose.ui)
-    implementation(libs.compose.material3)
-    implementation(libs.compose.runtime)
-    implementation(libs.compose.foundation)
-    implementation(libs.compose.ui.viewbinding)
-
-    testImplementation(libs.junit5.jupiter)
-    testImplementation(libs.junit5.vintage)
-    testImplementation(libs.junit.platform.launcher)
-    androidTestImplementation(libs.androidx.test.runner)
-    androidTestImplementation(libs.androidx.test.rules)
-    androidTestImplementation(libs.androidx.test.ext.junit)
-}
-
-tasks.withType<Test> {
-    useJUnitPlatform()
-}
-"""
+        val content = resolveTemplate(
+            rootDir = projectRoot,
+            appId = appId,
+            versionCode = config.app.versionCode,
+            versionName = config.app.versionName,
+            slugName = slugName,
+            keyAliasFallbackValue = " ?: \"${config.signing.keyAlias}\"",
+            proguardPath = proguardPath,
+            generateDependencyBlock = false
+        )
 
         buildFile.writeText(content)
+    }
+
+    private fun resolveTemplate(
+        rootDir: File,
+        appId: String,
+        versionCode: Int,
+        versionName: String,
+        slugName: String,
+        keyAliasFallbackValue: String,
+        proguardPath: String,
+        generateDependencyBlock: Boolean
+    ): String {
+        val template = rootDir.resolve("templates/build.gradle.kts.template").readText()
+        val generateDependency = if (generateDependencyBlock) {
+            """tasks.configureEach {
+    if (name !in listOf("cleanBeforeAssemble", "cleanApkName_${slugName}")) {
+        dependsOn(":generateWebViewApps")
+    }
+}
+"""
+        } else {
+            ""
+        }
+
+        return template.replace("{{GENERATE_DEPENDENCY}}", generateDependency)
+            .replace("{{APP_ID}}", appId)
+            .replace("{{VERSION_CODE}}", versionCode.toString())
+            .replace("{{VERSION_NAME}}", versionName)
+            .replace("{{SLUG_NAME}}", slugName)
+            .replace("{{KEY_ALIAS_FALLBACK}}", keyAliasFallbackValue)
+            .replace("{{PROGUARD_PATH}}", proguardPath)
     }
 
     private fun generateStringsXml(dir: File, config: WebViewAppConfig) {
