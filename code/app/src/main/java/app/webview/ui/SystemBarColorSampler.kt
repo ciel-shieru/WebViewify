@@ -64,48 +64,54 @@ object SystemBarColorSampler {
         webView: WebView,
         callback: (Result<SampledBarColors>) -> Unit
     ) {
-        val location = IntArray(2)
-        webView.getLocationInWindow(location)
-        val srcWidth = webView.width
-        val srcHeight = webView.height
-
-        if (srcWidth <= 0 || srcHeight <= 0) {
-            Log.w(TAG, "WebView has zero dimensions")
-            callback(Result.failure(IllegalArgumentException("WebView has zero dimensions")))
-            return
-        }
-
-        val srcRect = Rect(
-            location[0],
-            location[1],
-            location[0] + srcWidth,
-            location[1] + srcHeight
-        )
-
-        val bitmap = Bitmap.createBitmap(
-            srcWidth,
-            srcHeight,
-            Bitmap.Config.ARGB_8888
-        )
-
-        val listener = OnPixelCopyFinishedListener { result ->
-            try {
-                if (result != PixelCopy.SUCCESS) {
-                    Log.w(TAG, "PixelCopy failed: $result")
-                    callback(Result.failure(IllegalArgumentException("PixelCopy failed: $result")))
-                } else {
-                    val topColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = true)
-                    val bottomColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = false)
-                    callback(Result.success(SampledBarColors(topColor, bottomColor)))
-                }
-            } finally {
-                bitmap.recycle()
-            }
-        }
-
+        // Post to main looper to ensure WebView layout has completed.
+        // onPageFinished fires from a WebView-internal thread which may call
+        // getLocationInWindow() before the main thread finalizes layout,
+        // producing zero or stale coordinates.
         val handler = Handler(activity.mainLooper)
 
-        PixelCopy.request(activity.window, srcRect, bitmap, listener, handler)
+        handler.post {
+            val location = IntArray(2)
+            webView.getLocationInWindow(location)
+            val srcWidth = webView.width
+            val srcHeight = webView.height
+
+            if (srcWidth <= 0 || srcHeight <= 0) {
+                Log.w(TAG, "WebView has zero dimensions")
+                callback(Result.failure(IllegalArgumentException("WebView has zero dimensions")))
+                return@post
+            }
+
+            val srcRect = Rect(
+                location[0],
+                location[1],
+                location[0] + srcWidth,
+                location[1] + srcHeight
+            )
+
+            val bitmap = Bitmap.createBitmap(
+                srcWidth,
+                srcHeight,
+                Bitmap.Config.ARGB_8888
+            )
+
+            val listener = OnPixelCopyFinishedListener { result ->
+                try {
+                    if (result != PixelCopy.SUCCESS) {
+                        Log.w(TAG, "PixelCopy failed: $result")
+                        callback(Result.failure(IllegalArgumentException("PixelCopy failed: $result")))
+                    } else {
+                        val topColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = true)
+                        val bottomColor = sampleRegion(bitmap, srcWidth, srcHeight, isTop = false)
+                        callback(Result.success(SampledBarColors(topColor, bottomColor)))
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+
+            PixelCopy.request(activity.window, srcRect, bitmap, listener, handler)
+        }
     }
 
     @ColorInt

@@ -47,6 +47,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -107,8 +109,6 @@ class MainActivity : ComponentActivity() {
     // SystemBarGradientOverlay. MutableState so Compose observes recomposition.
     private val sampledColorsState = mutableStateOf<SampledBarColors?>(null)
     private var isSystemBarGradientEnabled = false
-    private var statusBarHeightDp: Dp = 0.dp
-    private var navBarHeightDp: Dp = 0.dp
 
     // F-17 per ADR-0017: the ActivityResultLauncher for POST_NOTIFICATIONS is
     // registered here and handed to PushNotificationManager at construction
@@ -233,15 +233,16 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
 
-        // ADR-0022: read system bar heights from the window in pixels then convert to dp.
-        // Uses ViewCompat.getRootWindowInsets for API 26+ compatibility.
-        val windowInsets = androidx.core.view.ViewCompat.getRootWindowInsets(window.decorView)
-        statusBarHeightDp = (windowInsets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
-            ?: 0).run { (this / resources.displayMetrics.density).dp }
-        navBarHeightDp = (windowInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
-            ?: 0).run { (this / resources.displayMetrics.density).dp }
-
         setContent {
+            // ADR-0022: compute system bar heights from the view's root insets
+            // — reliable because this runs after Compose has laid out the view tree.
+            val viewInsets = androidx.core.view.ViewCompat
+                .getRootWindowInsets(LocalView.current)
+            val statusBarHeight = viewInsets?.getInsets(WindowInsetsCompat.Type.statusBars())
+                ?.top?.let { (it / LocalDensity.current.density).dp } ?: 0.dp
+            val navBarHeight = viewInsets?.getInsets(WindowInsetsCompat.Type.navigationBars())
+                ?.bottom?.let { (it / LocalDensity.current.density).dp } ?: 0.dp
+
             val coroutineScope = rememberCoroutineScope()
             val successMessage = stringResource(R.string.clear_site_data_success)
             var showClearDataDialog by remember { mutableStateOf(false) }
@@ -261,8 +262,8 @@ class MainActivity : ComponentActivity() {
                 offlineScreenEnabled = isOfflineScreenEnabled,
                 systemBarGradientEnabled = isSystemBarGradientEnabled,
                 sampledColors = sampledColors,
-                statusBarHeight = statusBarHeightDp,
-                navBarHeight = navBarHeightDp,
+                statusBarHeight = statusBarHeight,
+                navBarHeight = navBarHeight,
                 onRetryLoad = { loadStartUrl() },
                 onClearSiteDataRequested = { showClearDataDialog = true },
                 onWebViewReady = { webView ->
