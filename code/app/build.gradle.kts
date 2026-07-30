@@ -90,7 +90,6 @@ dependencies {
 
     // Credential Manager (passkeys)
     implementation(libs.androidx.credentials)
-    implementation(libs.androidx.swiperefreshlayout)
 
     // Jetpack Compose (BOM-managed version alignment)
     implementation(platform(libs.compose.bom))

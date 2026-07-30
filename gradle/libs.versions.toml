@@ -10,7 +10,6 @@ androidx-appcompat = "1.7.1"
 material = "1.14.0"
 androidx-webkit = "1.16.0"
 androidx-credentials = "1.6.0"
-androidx-swiperefreshlayout = "1.2.0"
 androidx-activity = "1.13.0"
 androidx-activity-compose = "1.13.0"
 androidx-lifecycle = "2.11.0"
@@ -48,9 +47,6 @@ androidx-benchmark-junit4 = { group = "androidx.benchmark", name = "benchmark-ju
 
 # AndroidX Credentials (passkeys)
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "androidx-credentials" }
-
-# AndroidX SwipeRefreshLayout
-androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "swiperefreshlayout", version.ref = "androidx-swiperefreshlayout" }
 
 # YAML / serialization
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

@@ -18,7 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -41,12 +43,17 @@ import androidx.compose.material3.TextButton
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -104,6 +111,7 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("webview_state_recovery", Context.MODE_PRIVATE) }
     private var isBackgroundActivity = true
     private var isRestoreLastUrlAfterClose = true
+    private var isPullToRefreshEnabled = false
     private var savedUrlForRecovery: String? = null
 
     // ADR-0025: per-orientation default zoom and immersive fullscreen
@@ -193,6 +201,7 @@ class MainActivity : ComponentActivity() {
         isSystemBarGradientEnabled = getFromAppConfigBoolean("NATIVE_UI_SYSTEM_BAR_GRADIENT", false)
         isBackgroundActivity = getFromAppConfigBoolean("NATIVE_UI_BACKGROUND_ACTIVITY", true)
         isRestoreLastUrlAfterClose = getFromAppConfigBoolean("NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE", true)
+        isPullToRefreshEnabled = getFromAppConfigBoolean("NATIVE_UI_PULL_TO_REFRESH", true)
 
         // ADR-0025: per-orientation default zoom and immersive fullscreen
         defaultZoomVertical = getFromAppConfigInt("NATIVE_UI_DEFAULT_ZOOM_VERTICAL")
@@ -302,6 +311,8 @@ class MainActivity : ComponentActivity() {
                 navBarHeight = navBarHeight,
                 onRetryLoad = { loadStartUrl() },
                 onClearSiteDataRequested = { showClearDataDialog = true },
+                pullToRefreshEnabled = isPullToRefreshEnabled,
+                onRefresh = { webViewClient?.reload() },
                 onWebViewReady = { webView ->
                     WebViewHardening.applyHardening(webView)
                     applyDefaultDisplay(webView)
@@ -630,10 +641,13 @@ fun WebViewComposeContent(
     navBarHeight: Dp,
     onRetryLoad: () -> Unit,
     onClearSiteDataRequested: () -> Unit,
+    pullToRefreshEnabled: Boolean,
+    onRefresh: () -> Unit,
     onWebViewReady: (android.webkit.WebView) -> Unit
 ) {
     val errorState = remember { mutableStateOf<String?>(null) }
     var overflowMenuOpen by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         webViewClient.setOnLoadingStateChanged { loading, error ->
@@ -641,6 +655,9 @@ fun WebViewComposeContent(
                 errorState.value = error
             } else {
                 errorState.value = null
+            }
+            if (!loading) {
+                isRefreshing = false
             }
         }
         launch {
@@ -658,6 +675,14 @@ fun WebViewComposeContent(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .windowInsetsPadding(WindowInsets.ime)
+                .pullToRefresh(
+                    enabled = pullToRefreshEnabled,
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        isRefreshing = true
+                        onRefresh()
+                    }
+                )
         ) {
             if (offlineScreenEnabled && !isOnline) {
                 OfflineScreen(
@@ -689,6 +714,21 @@ fun WebViewComposeContent(
                         webViewClient.setWebView(webView)
                         webChromeClient.onWebViewAttached(webView)
                     }
+                )
+            }
+        }
+
+        if (isRefreshing) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(top = 48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .progressSemantics()
                 )
             }
         }
@@ -799,4 +839,38 @@ fun OfflineScreen(
             }
         }
     }
+}
+
+private val PULL_TO_REFRESH_THRESHOLD = 120f
+
+private fun Modifier.pullToRefresh(
+    enabled: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+): Modifier = if (enabled) {
+    composed {
+        pointerInput(isRefreshing) {
+            if (isRefreshing) return@pointerInput
+            var displacement = 0f
+            var triggered = false
+            detectVerticalDragGestures(
+                onDragEnd = {
+                    if (triggered) return@detectVerticalDragGestures
+                    if (displacement > PULL_TO_REFRESH_THRESHOLD) {
+                        onRefresh()
+                        triggered = true
+                    }
+                },
+                onVerticalDrag = { _, dragAmount ->
+                    if (displacement >= 0 && dragAmount > 0) {
+                        displacement += dragAmount
+                    } else {
+                        displacement = 0f
+                    }
+                },
+            )
+        }
+    }
+} else {
+    this
 }
