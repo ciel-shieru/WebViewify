@@ -400,17 +400,21 @@ class MainActivity : ComponentActivity() {
      * Determines current orientation, applies setDefaultZoom() for zoom and
      * WindowInsetsControllerCompat.hide() for fullscreen based on config.
      *
-     * Note: `setInitialScale(int)` was removed at API 37. The replacement
+     * Note: `setInitialScale(int)` was removed at API 37/compileSdk 37. The replacement
      * `setDefaultZoom(ZoomDensity)` provides coarse-grained zoom levels.
      * Percentage values are mapped: 1-66 → FAR (zoomed out), 67-100 → MEDIUM (default).
      * CLOSE is not used since the config range caps at 100.
      */
+    @android.annotation.SuppressLint("WrongConstant")
+    @Suppress("DEPRECATION")
     private fun applyDefaultDisplay(webView: android.webkit.WebView?) {
         val orientation = resources.configuration.orientation
         val isPortrait = orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
         // Zoom: apply default zoom based on orientation
         // Map percentage [1-100] to ZoomDensity: 1-66 → FAR, 67-100 → MEDIUM
+        // Note: setInitialScale(int) was removed at API 37; setDefaultZoom(ZoomDensity)
+        // is deprecated but is the only available zoom-control API at compileSdk 37.
         val zoomPercent = if (isPortrait) defaultZoomVertical else defaultZoomHorizontal
         zoomPercent?.let { percent ->
             val density = when (percent) {
