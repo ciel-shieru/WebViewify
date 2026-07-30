@@ -31,6 +31,10 @@ object AppConfig {
 
     @JvmField var NATIVE_UI_OFFLINE_SCREEN: Boolean = true
     @JvmField var NATIVE_UI_SYSTEM_BAR_GRADIENT: Boolean = false
+    @JvmField var NATIVE_UI_DEFAULT_ZOOM_VERTICAL: Int? = null
+    @JvmField var NATIVE_UI_DEFAULT_ZOOM_HORIZONTAL: Int? = null
+    @JvmField var NATIVE_UI_DEFAULT_FULLSCREEN_VERTICAL: Boolean? = null
+    @JvmField var NATIVE_UI_DEFAULT_FULLSCREEN_HORIZONTAL: Boolean? = null
 
     @JvmField var WEBVIEW_JAVASCRIPT_ENABLED: Boolean = true
     @JvmField var WEBVIEW_DOM_STORAGE_ENABLED: Boolean = true

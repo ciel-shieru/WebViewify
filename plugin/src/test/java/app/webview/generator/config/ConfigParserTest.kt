@@ -452,6 +452,143 @@ class ConfigParserTest {
     }
 
     @Nested
+    @DisplayName("ADR-0025 defaultZoom and defaultFullscreen parsing")
+    inner class DefaultZoomFullscreenParsing {
+
+        @Test
+        fun `defaultZoom absent yields null`() {
+            val config = ConfigParser.parse(minimalConfig)
+            assertNull(config.nativeUi.defaultZoom)
+        }
+
+        @Test
+        fun `defaultFullscreen absent yields null`() {
+            val config = ConfigParser.parse(minimalConfig)
+            assertNull(config.nativeUi.defaultFullscreen)
+        }
+
+        @Test
+        fun `defaultZoom with both orientations parsed`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  defaultZoom:
+                    vertical: 85
+                    horizontal: 67
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertNotNull(config.nativeUi.defaultZoom)
+            assertEquals(85, config.nativeUi.defaultZoom.vertical)
+            assertEquals(67, config.nativeUi.defaultZoom.horizontal)
+        }
+
+        @Test
+        fun `defaultFullscreen with both orientations parsed`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  defaultFullscreen:
+                    vertical: false
+                    horizontal: true
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertNotNull(config.nativeUi.defaultFullscreen)
+            assertFalse(config.nativeUi.defaultFullscreen.vertical!!)
+            assertTrue(config.nativeUi.defaultFullscreen.horizontal!!)
+        }
+
+        @Test
+        fun `defaultZoom with only vertical orientation`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  defaultZoom:
+                    vertical: 85
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertNotNull(config.nativeUi.defaultZoom)
+            assertEquals(85, config.nativeUi.defaultZoom.vertical)
+            assertNull(config.nativeUi.defaultZoom.horizontal)
+        }
+
+        @Test
+        fun `defaultZoom with null values`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  defaultZoom:
+                    vertical: null
+                    horizontal: ~
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertNotNull(config.nativeUi.defaultZoom)
+            assertNull(config.nativeUi.defaultZoom.vertical)
+            assertNull(config.nativeUi.defaultZoom.horizontal)
+        }
+
+        @Test
+        fun `defaultZoom and defaultFullscreen combined`() {
+            val yaml = """
+                app:
+                  name: Test
+                  applicationId: app.webview.test
+                  versionName: 1.0
+                  versionCode: 1
+                site:
+                  startUrl: https://example.com/
+                  allowedOrigins:
+                    - https://example.com
+                nativeUi:
+                  defaultZoom:
+                    vertical: 85
+                    horizontal: 67
+                  defaultFullscreen:
+                    vertical: false
+                    horizontal: true
+            """.trimIndent()
+            val config = ConfigParser.parse(yaml)
+            assertNotNull(config.nativeUi.defaultZoom)
+            assertNotNull(config.nativeUi.defaultFullscreen)
+            assertEquals(85, config.nativeUi.defaultZoom.vertical)
+            assertEquals(67, config.nativeUi.defaultZoom.horizontal)
+            assertFalse(config.nativeUi.defaultFullscreen.vertical!!)
+            assertTrue(config.nativeUi.defaultFullscreen.horizontal!!)
+        }
+    }
+
+    @Nested
     @DisplayName("Edge cases")
     inner class EdgeCases {
 

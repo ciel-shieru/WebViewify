@@ -138,7 +138,25 @@ object ConfigParser {
             clearDataAffordance = castBoolOrNull(map["clearDataAffordance"]) ?: false,
             systemBarGradient = castBoolOrNull(map["systemBarGradient"]) ?: false,
             backgroundActivity = castBoolOrNull(map["backgroundActivity"]) ?: true,
-            restoreLastUrlAfterClose = castBoolOrNull(map["restoreLastUrlAfterClose"]) ?: true
+            restoreLastUrlAfterClose = castBoolOrNull(map["restoreLastUrlAfterClose"]) ?: true,
+            defaultZoom = parseOrientationZoomConfig(castMapOrNull(map["defaultZoom"])),
+            defaultFullscreen = parseOrientationFullscreenConfig(castMapOrNull(map["defaultFullscreen"]))
+        )
+    }
+
+    private fun parseOrientationZoomConfig(map: Map<*, *>?): OrientationZoomConfig? {
+        if (map == null) return null
+        return OrientationZoomConfig(
+            vertical = castIntOrNull(map["vertical"]),
+            horizontal = castIntOrNull(map["horizontal"])
+        )
+    }
+
+    private fun parseOrientationFullscreenConfig(map: Map<*, *>?): OrientationFullscreenConfig? {
+        if (map == null) return null
+        return OrientationFullscreenConfig(
+            vertical = castBoolOrNull(map["vertical"]),
+            horizontal = castBoolOrNull(map["horizontal"])
         )
     }
 
@@ -179,6 +197,13 @@ object ConfigParser {
         return if (value is Int) value
         else if (value is Number) value.toInt()
         else value.toString().toInt()
+    }
+
+    private fun castIntOrNull(value: Any?): Int? {
+        if (value == null || value == "null" || value == "~") return null
+        return if (value is Int) value
+        else if (value is Number) value.toInt()
+        else value.toString().toIntOrNull()
     }
 
     private fun castBoolOrNull(value: Any?): Boolean? {

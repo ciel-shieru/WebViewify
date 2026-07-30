@@ -52,6 +52,29 @@ fun getFromAppConfigSet(fieldName: String): Set<String>? {
     }
 }
 
+fun getFromAppConfigInt(fieldName: String, default: Int? = null): Int? {
+    return try {
+        val v = fieldFromAppConfig(fieldName)
+        when {
+            v == null -> default
+            v is Int -> v
+            v is Number -> v.toInt()
+            else -> default
+        }
+    } catch (e: Exception) {
+        default
+    }
+}
+
+fun getFromAppConfigBooleanNullable(fieldName: String): Boolean? {
+    return try {
+        val v = fieldFromAppConfig(fieldName)
+        if (v == null) null else v as? Boolean
+    } catch (e: Exception) {
+        null
+    }
+}
+
 private fun fieldFromAppConfig(fieldName: String): Any? {
     return try {
         val configClass = Class.forName("app.webview.config.AppConfig")

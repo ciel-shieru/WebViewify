@@ -71,6 +71,8 @@ internal object AppConfigReflection {
         return when {
             type == java.lang.Boolean.TYPE -> java.lang.Boolean.parseBoolean(value.toString())
             type == java.lang.Integer.TYPE -> java.lang.Integer.parseInt(value.toString())
+            type is Class<*> && type == java.lang.Boolean::class.java -> java.lang.Boolean.parseBoolean(value.toString())
+            type is Class<*> && type == java.lang.Integer::class.java -> java.lang.Integer.parseInt(value.toString())
             type is Class<*> && type == String::class.java -> value.toString()
             type is ParameterizedType -> {
                 val raw = type.rawType as Class<*>
@@ -88,6 +90,8 @@ internal object AppConfigReflection {
     private fun defaultFor(type: java.lang.reflect.Type): Any? = when {
         type == java.lang.Boolean.TYPE -> false
         type == java.lang.Integer.TYPE -> 0
+        type is Class<*> && type == java.lang.Boolean::class.java -> null
+        type is Class<*> && type == java.lang.Integer::class.java -> null
         type is Class<*> && type == String::class.java -> ""
         type is ParameterizedType -> emptyList<String>()
         else -> null

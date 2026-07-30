@@ -44,6 +44,16 @@ data class PasskeysConfig(
     val relyingPartyId: String? = null
 )
 
+data class OrientationZoomConfig(
+    val vertical: Int? = null,
+    val horizontal: Int? = null
+)
+
+data class OrientationFullscreenConfig(
+    val vertical: Boolean? = null,
+    val horizontal: Boolean? = null
+)
+
 data class NativeUiConfig(
     val topBar: Boolean = false,
     val pullToRefresh: Boolean = true,
@@ -52,7 +62,9 @@ data class NativeUiConfig(
     val clearDataAffordance: Boolean = false,
     val systemBarGradient: Boolean = false,
     val backgroundActivity: Boolean = true,
-    val restoreLastUrlAfterClose: Boolean = true
+    val restoreLastUrlAfterClose: Boolean = true,
+    val defaultZoom: OrientationZoomConfig? = null,
+    val defaultFullscreen: OrientationFullscreenConfig? = null
 )
 
 data class SigningConfig(

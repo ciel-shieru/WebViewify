@@ -58,6 +58,8 @@ import androidx.lifecycle.lifecycleScope
 import app.webview.WebViewHardening
 import app.webview.cookie.CookiePolicy
 import app.webview.config.getFromAppConfigBoolean
+import app.webview.config.getFromAppConfigBooleanNullable
+import app.webview.config.getFromAppConfigInt
 import app.webview.passkeys.PasskeyManager
 import app.webview.push.PushNotificationManager
 import app.webview.security.HardenedWebChromeClient
@@ -103,6 +105,12 @@ class MainActivity : ComponentActivity() {
     private var isBackgroundActivity = true
     private var isRestoreLastUrlAfterClose = true
     private var savedUrlForRecovery: String? = null
+
+    // ADR-0025: per-orientation default zoom and immersive fullscreen
+    private var defaultZoomVertical: Int? = null
+    private var defaultZoomHorizontal: Int? = null
+    private var defaultFullscreenVertical: Boolean? = null
+    private var defaultFullscreenHorizontal: Boolean? = null
     private var savedScrollYForRecovery: Int = 0
     private var isProcessDeathRecovery = false
 
@@ -185,6 +193,12 @@ class MainActivity : ComponentActivity() {
         isSystemBarGradientEnabled = getFromAppConfigBoolean("NATIVE_UI_SYSTEM_BAR_GRADIENT", false)
         isBackgroundActivity = getFromAppConfigBoolean("NATIVE_UI_BACKGROUND_ACTIVITY", true)
         isRestoreLastUrlAfterClose = getFromAppConfigBoolean("NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE", true)
+
+        // ADR-0025: per-orientation default zoom and immersive fullscreen
+        defaultZoomVertical = getFromAppConfigInt("NATIVE_UI_DEFAULT_ZOOM_VERTICAL")
+        defaultZoomHorizontal = getFromAppConfigInt("NATIVE_UI_DEFAULT_ZOOM_HORIZONTAL")
+        defaultFullscreenVertical = getFromAppConfigBooleanNullable("NATIVE_UI_DEFAULT_FULLSCREEN_VERTICAL")
+        defaultFullscreenHorizontal = getFromAppConfigBooleanNullable("NATIVE_UI_DEFAULT_FULLSCREEN_HORIZONTAL")
 
         // ADR-0021: process-death recovery — check SharedPreferences for saved URL.
         // Only on cold start (no savedInstanceState). The saved URL was already validated
@@ -286,6 +300,7 @@ class MainActivity : ComponentActivity() {
                 onClearSiteDataRequested = { showClearDataDialog = true },
                 onWebViewReady = { webView ->
                     WebViewHardening.applyHardening(webView)
+                    applyDefaultDisplay(webView)
                     WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)
                     CookiePolicy(webView).applyDefaults()
                     safeBrowsingHelper.enable(webView)
@@ -376,6 +391,44 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {
                     // Ignore if methods are unavailable
                 }
+            }
+        }
+    }
+
+    /**
+     * ADR-0025: apply per-orientation default zoom and immersive fullscreen.
+     * Determines current orientation, applies setDefaultZoom() for zoom and
+     * WindowInsetsControllerCompat.hide() for fullscreen based on config.
+     *
+     * Note: `setInitialScale(int)` was removed at API 37. The replacement
+     * `setDefaultZoom(ZoomDensity)` provides coarse-grained zoom levels.
+     * Percentage values are mapped: 1-66 → FAR (zoomed out), 67-100 → MEDIUM (default).
+     * CLOSE is not used since the config range caps at 100.
+     */
+    private fun applyDefaultDisplay(webView: android.webkit.WebView?) {
+        val orientation = resources.configuration.orientation
+        val isPortrait = orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+
+        // Zoom: apply default zoom based on orientation
+        // Map percentage [1-100] to ZoomDensity: 1-66 → FAR, 67-100 → MEDIUM
+        val zoomPercent = if (isPortrait) defaultZoomVertical else defaultZoomHorizontal
+        zoomPercent?.let { percent ->
+            val density = when (percent) {
+                in 1..66 -> android.webkit.WebSettings.ZoomDensity.FAR
+                in 67..100 -> android.webkit.WebSettings.ZoomDensity.MEDIUM
+                else -> android.webkit.WebSettings.ZoomDensity.MEDIUM
+            }
+            webView?.settings?.setDefaultZoom(density)
+        }
+
+        // Fullscreen: hide system bars based on orientation
+        val fullscreen = if (isPortrait) defaultFullscreenVertical else defaultFullscreenHorizontal
+        if (fullscreen == true) {
+            androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+                .hide(WindowInsetsCompat.Type.systemBars())
+        } else if (fullscreen == false) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
@@ -497,6 +550,12 @@ class MainActivity : ComponentActivity() {
                 window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }
         }
+    }
+
+    // ADR-0025: re-apply per-orientation display settings on orientation change.
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        webViewClient?.getWebView()?.let { applyDefaultDisplay(it) }
     }
 
     private fun loadStartUrl() {

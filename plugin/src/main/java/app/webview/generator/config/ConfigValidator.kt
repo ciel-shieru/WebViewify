@@ -75,6 +75,7 @@ object ConfigValidator {
         validatePushRequirements(config, errors)
         validateThirdPartyCookiesJustification(config, errors)
         validateDownloadJustification(config, errors)
+        validateDefaultZoom(config, errors)
 
         return errors
     }
@@ -336,6 +337,19 @@ object ConfigValidator {
                 "webView.$field is composed entirely of forbidden sentinel tokens " +
                 "(${tokens.joinToString(", ")}). Provide a substantive justification."
             )
+        }
+    }
+
+    /**
+     * ADR-0025: validate `nativeUi.defaultZoom` values are in [1, 100].
+     */
+    private fun validateDefaultZoom(config: WebViewAppConfig, errors: MutableList<String>) {
+        val zoom = config.nativeUi.defaultZoom ?: return
+        if (zoom.vertical != null && zoom.vertical !in 1..100) {
+            errors.add("nativeUi.defaultZoom.vertical must be an integer in [1, 100]. Got: ${zoom.vertical}")
+        }
+        if (zoom.horizontal != null && zoom.horizontal !in 1..100) {
+            errors.add("nativeUi.defaultZoom.horizontal must be an integer in [1, 100]. Got: ${zoom.horizontal}")
         }
     }
 

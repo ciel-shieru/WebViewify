@@ -279,6 +279,12 @@ tasks.withType<Test> {
         val enableDownloadsJustExpr = config.webView.enableDownloadsJustification
             ?.let { "\"${escapeKotlin(it)}\"" } ?: "null"
 
+        // ADR-0025: per-orientation default zoom and immersive fullscreen
+        val zoomVertical = config.nativeUi.defaultZoom?.vertical?.toString() ?: "null"
+        val zoomHorizontal = config.nativeUi.defaultZoom?.horizontal?.toString() ?: "null"
+        val fullscreenVertical = config.nativeUi.defaultFullscreen?.vertical?.toString() ?: "null"
+        val fullscreenHorizontal = config.nativeUi.defaultFullscreen?.horizontal?.toString() ?: "null"
+
         val content = """package app.webview.config
 
 object AppConfig {
@@ -324,6 +330,10 @@ object AppConfig {
     val NATIVE_UI_SYSTEM_BAR_GRADIENT = ${config.nativeUi.systemBarGradient}
     val NATIVE_UI_BACKGROUND_ACTIVITY = ${config.nativeUi.backgroundActivity}
     val NATIVE_UI_RESTORE_LAST_URL_AFTER_CLOSE = ${config.nativeUi.restoreLastUrlAfterClose}
+    val NATIVE_UI_DEFAULT_ZOOM_VERTICAL: Int? = $zoomVertical
+    val NATIVE_UI_DEFAULT_ZOOM_HORIZONTAL: Int? = $zoomHorizontal
+    val NATIVE_UI_DEFAULT_FULLSCREEN_VERTICAL: Boolean? = $fullscreenVertical
+    val NATIVE_UI_DEFAULT_FULLSCREEN_HORIZONTAL: Boolean? = $fullscreenHorizontal
 
     const val SIGNING_KEY_ALIAS = "${escapeKotlin(config.signing.keyAlias ?: "")}"
 }"""

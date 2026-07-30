@@ -22,13 +22,15 @@ class ConfigValidatorTest {
         permissions: List<String> = listOf("internet"),
         pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
         webView: WebViewConfig = WebViewConfig(mixedContentMode = mixedContentMode),
+        nativeUi: NativeUiConfig = NativeUiConfig(),
     ) = WebViewAppConfig(
         app = AppConfig("Test", appId, "1.0", 1),
         site = SiteConfig(startUrl, allowedOrigins),
         webView = webView,
         permissions = permissions,
         pushNotifications = pushNotifications,
-        passkeys = PasskeysConfig(passkeysEnabled, relyingPartyId)
+        passkeys = PasskeysConfig(passkeysEnabled, relyingPartyId),
+        nativeUi = nativeUi
     )
 
     private fun validateSingle(config: WebViewAppConfig) = ConfigValidator.validate(config)
@@ -635,6 +637,96 @@ class ConfigValidatorTest {
             val errors = validateSingle(config)
             val justErrors = errors.filter { it.contains("allowThirdPartyCookiesJustification") }
             assertTrue(justErrors.isEmpty(), "Third-party cookies disabled should skip justification check")
+        }
+    }
+
+    // =====================================================================
+    // ADR-0025: validateDefaultZoom
+    // =====================================================================
+    @Nested
+    @DisplayName("ADR-0025: defaultZoom validation")
+    inner class DefaultZoomValidation {
+
+        @Test
+        fun `defaultZoom absent skips validation`() {
+            val config = validConfig()
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom") }
+            assertTrue(zoomErrors.isEmpty(), "Absent defaultZoom should pass validation")
+        }
+
+        @Test
+        fun `defaultZoom with valid range passes`() {
+            val config = validConfig(
+                webView = WebViewConfig(),
+            ).copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = 85, horizontal = 67)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom") }
+            assertTrue(zoomErrors.isEmpty(), "Valid zoom range should pass, got: $zoomErrors")
+        }
+
+        @Test
+        fun `defaultZoom at boundary 1 passes`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = 1, horizontal = 1)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom") }
+            assertTrue(zoomErrors.isEmpty(), "Zoom at boundary 1 should pass")
+        }
+
+        @Test
+        fun `defaultZoom at boundary 100 passes`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = 100, horizontal = 100)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom") }
+            assertTrue(zoomErrors.isEmpty(), "Zoom at boundary 100 should pass")
+        }
+
+        @Test
+        fun `defaultZoom zero is rejected`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = 0)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom.vertical") }
+            assertTrue(zoomErrors.isNotEmpty(), "Zoom value 0 should be rejected")
+        }
+
+        @Test
+        fun `defaultZoom above 100 is rejected`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(horizontal = 101)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom.horizontal") }
+            assertTrue(zoomErrors.isNotEmpty(), "Zoom value 101 should be rejected")
+        }
+
+        @Test
+        fun `defaultZoom negative is rejected`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = -5, horizontal = -1)
+            ))
+            val errors = validateSingle(config)
+            val zoomErrors = errors.filter { it.contains("defaultZoom") }
+            assertTrue(zoomErrors.isNotEmpty(), "Negative zoom should be rejected")
+        }
+
+        @Test
+        fun `defaultZoom only invalid vertical is rejected`() {
+            val config = validConfig().copy(nativeUi = NativeUiConfig(
+                defaultZoom = OrientationZoomConfig(vertical = 200, horizontal = 50)
+            ))
+            val errors = validateSingle(config)
+            val vertErrors = errors.filter { it.contains("defaultZoom.vertical") }
+            val horizErrors = errors.filter { it.contains("defaultZoom.horizontal") }
+            assertTrue(vertErrors.isNotEmpty(), "Invalid vertical should be rejected")
+            assertTrue(horizErrors.isEmpty(), "Valid horizontal should not be rejected")
         }
     }
 }
