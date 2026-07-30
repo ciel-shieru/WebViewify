@@ -61,7 +61,15 @@ object ConfigParser {
                 .map { castStringNotNull(it) },
             allowedSchemes = castListOrNull(siteMap["allowedSchemes"])
                 ?.map { castStringNotNull(it) }
-                ?: emptyList()
+                ?: emptyList(),
+            // ADR-0026: three-state semantics:
+            // - key absent → null (filter inactive)
+            // - key present, empty list → emptyList() (block all)
+            // - key present, non-empty → list of origins (allow only listed)
+            subresourceOrigins = castListOrNull(siteMap["subresourceOrigins"])
+                ?.map { castStringNotNull(it) },
+            subresourceBlockSilence = castListOrNull(siteMap["subresourceBlockSilence"])
+                ?.map { castStringNotNull(it) }
         )
 
         val webView = parseWebViewConfig(castMapOrNull(root["webView"]))

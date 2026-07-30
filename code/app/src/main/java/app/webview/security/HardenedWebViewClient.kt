@@ -176,6 +176,12 @@ open class HardenedWebViewClient(
      * F-04: Block dangerous subresource schemes (file://, content://, data:, javascript:,
      * intent://, http://) by returning a synthetic empty 404 response. The previous
      * `onLoadResource` only logged; this implementation actually blocks the load.
+     *
+     * ADR-0026: Enforce subresource origin allowlist for HTTPS requests when
+     * `subresourceOrigins` is configured. Three-state semantics:
+     * - null (absent) → pass-through (only dangerous schemes blocked)
+     * - empty list → block all HTTPS subresources
+     * - non-empty list → allow only listed origins
      */
     override fun shouldInterceptRequest(
         view: WebView,
@@ -183,18 +189,46 @@ open class HardenedWebViewClient(
     ): WebResourceResponse? {
         val url = request.url.toString()
         val scheme = extractScheme(url)?.lowercase()
+
         if (scheme != null && scheme in DANGEROUS_SUBRESOURCE_SCHEMES) {
             Log.w(TAG, "Blocked subresource scheme: $scheme")
-            return WebResourceResponse(
-                "text/plain",
-                "utf-8",
-                403,
-                "Blocked",
-                emptyMap(),
-                "".byteInputStream(Charsets.UTF_8)
-            )
+            return blockSubresource()
         }
+
+        // ADR-0026: enforce subresource origin allowlist for HTTPS subresources
+        if (scheme == "https") {
+            val checkResult = originAllowlist.isSubresourceOriginAllowed(url)
+            when {
+                checkResult == false -> {
+                    val isSilenced = originAllowlist.isSubresourceSilenced(url)
+                    val host = safeHost(url)
+                    Log.w(TAG, "Blocked subresource origin: $host (silenced=$isSilenced)")
+                    if (!isSilenced) {
+                        _snackbarMessages.tryEmit("Blocked subresource: $host")
+                    }
+                    return blockSubresource()
+                }
+                checkResult == null -> {
+                    // Filter inactive; pass through
+                }
+                else -> {
+                    // Origin allowed; pass through
+                }
+            }
+        }
+
         return super.shouldInterceptRequest(view, request)
+    }
+
+    private fun blockSubresource(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            "".byteInputStream(Charsets.UTF_8)
+        )
     }
 
     /**

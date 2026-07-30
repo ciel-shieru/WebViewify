@@ -57,6 +57,10 @@ object AppConfig {
     @JvmField var ALLOWED_SCHEMES: Set<String> = emptySet()
     @JvmField var PERMISSIONS: List<String> = emptyList()
 
+    // ADR-0026: subresource filtering test fields
+    @JvmField var SUBRESOURCE_ORIGINS: List<String>? = null
+    @JvmField var SUBRESOURCE_BLOCK_SILENCE: List<String> = emptyList()
+
     @JvmField var START_URL: String = "https://example.com/"
     @JvmField var APP_NAME: String = "WebViewify Unit Test"
     @JvmField var APPLICATION_ID: String = "app.webview.test"

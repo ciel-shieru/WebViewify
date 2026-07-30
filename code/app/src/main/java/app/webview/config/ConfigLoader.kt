@@ -52,6 +52,29 @@ fun getFromAppConfigSet(fieldName: String): Set<String>? {
     }
 }
 
+/**
+ * ADR-0026: Distinguish absent (null) from empty list.
+ * - Field is null in AppConfig → returns null (filter inactive; pass-through)
+ * - Field is an empty list in AppConfig → returns emptyList() (block all)
+ * - Field is a non-empty list → returns the list (allow only listed origins)
+ *
+ * This differs from [getFromAppConfigList] which conflates null and empty
+ * (both return null). This function preserves the empty-list distinction
+ * so the three-state semantics for subresource filtering work correctly.
+ */
+fun getFromAppConfigNullableList(fieldName: String): List<String>? {
+    return try {
+        val v = fieldFromAppConfig(fieldName)
+        when (v) {
+            null -> null
+            is Collection<*> -> v.map { it.toString() }
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
 fun getFromAppConfigInt(fieldName: String, default: Int? = null): Int? {
     return try {
         val v = fieldFromAppConfig(fieldName)

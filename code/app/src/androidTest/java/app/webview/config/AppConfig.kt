@@ -47,6 +47,10 @@ object AppConfig {
     val ALLOWED_SCHEMES: Set<String> = setOf("mailto", "tel", "sms")
     val PERMISSIONS: List<String> = listOf("internet")
 
+    // ADR-0026: subresource filtering — default inactive for E2E tests
+    val SUBRESOURCE_ORIGINS: List<String>? = null
+    val SUBRESOURCE_BLOCK_SILENCE: List<String> = emptyList()
+
     const val START_URL: String = "https://example.com/"
 
     const val APP_NAME: String = "WebViewify Test"

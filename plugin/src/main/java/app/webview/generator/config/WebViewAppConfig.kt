@@ -10,7 +10,9 @@ data class AppConfig(
 data class SiteConfig(
     val startUrl: String,
     val allowedOrigins: List<String>,
-    val allowedSchemes: List<String> = emptyList()
+    val allowedSchemes: List<String> = emptyList(),
+    val subresourceOrigins: List<String>? = null,
+    val subresourceBlockSilence: List<String>? = null
 )
 
 data class WebViewConfig(

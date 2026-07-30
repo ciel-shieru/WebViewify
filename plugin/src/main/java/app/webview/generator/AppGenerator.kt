@@ -242,6 +242,18 @@ tasks.withType<Test> {
         val origins = config.site.allowedOrigins.joinToString(", ") { "\"$it\"" }
         val schemes = if (config.site.allowedSchemes.isEmpty()) "" else config.site.allowedSchemes.joinToString(", ") { "\"$it\"" }
 
+        // ADR-0026: three-state semantics for subresource filtering
+        val subresourceOriginsExpr = when {
+            config.site.subresourceOrigins == null -> "val SUBRESOURCE_ORIGINS: List<String>? = null"
+            config.site.subresourceOrigins.isEmpty() -> "val SUBRESOURCE_ORIGINS = emptyList<String>()"
+            else -> "val SUBRESOURCE_ORIGINS = listOf(${config.site.subresourceOrigins!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+        }
+        val subresourceSilenceExpr = when {
+            config.site.subresourceBlockSilence == null -> "val SUBRESOURCE_BLOCK_SILENCE: List<String>? = null"
+            config.site.subresourceBlockSilence.isEmpty() -> "val SUBRESOURCE_BLOCK_SILENCE = emptyList<String>()"
+            else -> "val SUBRESOURCE_BLOCK_SILENCE = listOf(${config.site.subresourceBlockSilence!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+        }
+
         val permissionsBlock = if (config.permissions.isEmpty()) {
             "emptyList<String>()"
         } else {
@@ -296,6 +308,8 @@ object AppConfig {
     const val START_URL = "${escapeKotlin(config.site.startUrl)}"
     val ALLOWED_ORIGINS = listOf($origins)
     val ALLOWED_SCHEMES = setOf<String>($schemes)
+    $subresourceOriginsExpr
+    $subresourceSilenceExpr
 
     val PERMISSIONS = $permissionsBlock
 

@@ -67,6 +67,8 @@ object ConfigValidator {
         validateAllowedOrigins(config, errors)
         validateWildcardOrigins(config, errors)
         validateStartUrlInAllowedOrigins(config, errors)
+        validateSubresourceOrigins(config, errors)
+        validateSubresourceWildcardOrigins(config, errors)
         validateRelyingPartyId(config, errors)
         validatePasskeysEnabled(config, errors)
         validatePasskeysCertAvailable(config, errors)
@@ -350,6 +352,57 @@ object ConfigValidator {
         }
         if (zoom.horizontal != null && zoom.horizontal !in 1..100) {
             errors.add("nativeUi.defaultZoom.horizontal must be an integer in [1, 100]. Got: ${zoom.horizontal}")
+        }
+    }
+
+    // =====================================================================
+    // ADR-0026: subresource origin validation
+    // =====================================================================
+
+    /**
+     * ADR-0026: validate subresource origin entries are HTTPS origins with
+     * no path, query, or fragment. The three-state semantics mean we only
+     * validate when the field is present (null or non-null list). When null
+     * (absent), the filter is inactive and no validation is needed.
+     */
+    private fun validateSubresourceOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
+        val subresourceOrigins = config.site.subresourceOrigins ?: return
+        for (origin in subresourceOrigins) {
+            if (!HTTPS_ORIGIN_REGEX.matches(origin)) {
+                errors.add("subresourceOrigins entry must be an HTTPS origin without path, query, or fragment: $origin")
+            }
+        }
+    }
+
+    /**
+     * ADR-0026: validate wildcard subresource origins follow the same rules
+     * as navigation wildcards — a single wildcard level, non-wildcard parent
+     * must be present in the subresource origins list.
+     */
+    private fun validateSubresourceWildcardOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
+        val subresourceOrigins = config.site.subresourceOrigins ?: return
+
+        val allowedHosts = subresourceOrigins
+            .filter { HTTPS_ORIGIN_REGEX.matches(it) && !isWildcardOrigin(it) }
+            .map { extractHost(it) }
+            .toSet()
+
+        for (origin in subresourceOrigins) {
+            if (!isWildcardOrigin(origin)) continue
+            val hostPart = origin.removePrefix("https://").substringBefore(":")
+            val bodyAfterWildcard = hostPart.removePrefix("*.")
+            if (hostPart != "*.$bodyAfterWildcard" || bodyAfterWildcard.contains('*')) {
+                errors.add("Wildcard subresourceOrigin '$origin' may only have one wildcard level (e.g. 'https://*.example.com')")
+                continue
+            }
+            val wildcardDomain = bodyAfterWildcard
+            if (wildcardDomain.isBlank() || wildcardDomain == "*") {
+                errors.add("Wildcard subresourceOrigin '$origin' must include a non-wildcard parent host")
+                continue
+            }
+            if (wildcardDomain !in allowedHosts) {
+                errors.add("Wildcard subresourceOrigin '$origin' requires its non-wildcard parent '$wildcardDomain' to be in subresourceOrigins")
+            }
         }
     }
 

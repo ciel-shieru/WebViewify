@@ -23,9 +23,10 @@ class ConfigValidatorTest {
         pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
         webView: WebViewConfig = WebViewConfig(mixedContentMode = mixedContentMode),
         nativeUi: NativeUiConfig = NativeUiConfig(),
+        subresourceOrigins: List<String>? = null,
     ) = WebViewAppConfig(
         app = AppConfig("Test", appId, "1.0", 1),
-        site = SiteConfig(startUrl, allowedOrigins),
+        site = SiteConfig(startUrl, allowedOrigins, subresourceOrigins = subresourceOrigins),
         webView = webView,
         permissions = permissions,
         pushNotifications = pushNotifications,
@@ -727,6 +728,73 @@ class ConfigValidatorTest {
             val horizErrors = errors.filter { it.contains("defaultZoom.horizontal") }
             assertTrue(vertErrors.isNotEmpty(), "Invalid vertical should be rejected")
             assertTrue(horizErrors.isEmpty(), "Valid horizontal should not be rejected")
+        }
+    }
+
+    // =====================================================================
+    // ADR-0026: subresourceOrigins validation
+    // =====================================================================
+    @Nested
+    @DisplayName("ADR-0026: subresourceOrigins validation")
+    inner class SubresourceOriginValidation {
+
+        @Test
+        fun `absent subresourceOrigins skips validation`() {
+            val config = validConfig(subresourceOrigins = null)
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins") }
+            assertTrue(e.isEmpty(), "Absent subresourceOrigins should pass validation, got: $e")
+        }
+
+        @Test
+        fun `empty subresourceOrigins (block-all mode) passes validation`() {
+            val config = validConfig(subresourceOrigins = emptyList())
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins") }
+            assertTrue(e.isEmpty(), "Empty subresourceOrigins should pass validation, got: $e")
+        }
+
+        @Test
+        fun `valid subresourceOrigins list passes`() {
+            val config = validConfig(subresourceOrigins = listOf("https://cdn.example.com"))
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins") }
+            assertTrue(e.isEmpty(), "Valid subresourceOrigins should pass, got: $e")
+        }
+
+        @Test
+        fun `valid subresourceOrigins with wildcard passes when parent present`() {
+            val config = validConfig(subresourceOrigins = listOf(
+                "https://cdn.example.com",
+                "https://*.cdn.example.com"
+            ))
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins") || it.contains("Wildcard") }
+            assertTrue(e.isEmpty(), "Valid wildcard subresourceOrigins should pass, got: $e")
+        }
+
+        @Test
+        fun `http subresourceOrigin is rejected`() {
+            val config = validConfig(subresourceOrigins = listOf("http://evil.com"))
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins entry must be an HTTPS origin") }
+            assertTrue(e.isNotEmpty(), "HTTP subresourceOrigin should be rejected")
+        }
+
+        @Test
+        fun `subresourceOrigin with path is rejected`() {
+            val config = validConfig(subresourceOrigins = listOf("https://cdn.example.com/assets"))
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("subresourceOrigins entry must be an HTTPS origin") }
+            assertTrue(e.isNotEmpty(), "Path in subresourceOrigin should be rejected")
+        }
+
+        @Test
+        fun `wildcard subresourceOrigin without parent is rejected`() {
+            val config = validConfig(subresourceOrigins = listOf("https://*.cdn.example.com"))
+            val errors = validateSingle(config)
+            val e = errors.filter { it.contains("requires its non-wildcard parent") }
+            assertTrue(e.isNotEmpty(), "Wildcard without parent should be rejected")
         }
     }
 }
