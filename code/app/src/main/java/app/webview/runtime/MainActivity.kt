@@ -397,35 +397,20 @@ class MainActivity : ComponentActivity() {
 
     /**
      * ADR-0025: apply per-orientation default zoom and immersive fullscreen.
-     * Determines current orientation, applies setDefaultZoom() for zoom and
-     * WindowInsetsControllerCompat.hide() for fullscreen based on config.
+     * Determines current orientation, applies `setInitialScale()` for zoom and
+     * `WindowInsetsControllerCompat.hide()` for fullscreen based on config.
      *
-     * Note: `setInitialScale(int)` was removed at API 37/compileSdk 37. The replacement
-     * `setDefaultZoom(ZoomDensity)` provides coarse-grained zoom levels.
-     * Percentage values are mapped: 1-66 → FAR (zoomed out), 67-100 → MEDIUM (default).
-     * CLOSE is not used since the config range caps at 100.
+     * Per-config zoom values (1–100) are passed as a percentage to `setInitialScale()`.
+     * A value of 0 means "use WebView default" and is used when no zoom config is set.
      */
     @android.annotation.SuppressLint("WrongConstant")
-    @Suppress("DEPRECATION")
     private fun applyDefaultDisplay(webView: android.webkit.WebView?) {
         val orientation = resources.configuration.orientation
         val isPortrait = orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
 
-        // Zoom: apply default zoom based on orientation
-        // Map percentage [1-100] to ZoomDensity: 1-66 → FAR, 67-100 → MEDIUM
-        // Note: setInitialScale(int) was removed at API 37; setDefaultZoom(ZoomDensity)
-        // is deprecated but is the only available zoom-control API at compileSdk 37.
         val zoomPercent = if (isPortrait) defaultZoomVertical else defaultZoomHorizontal
-        zoomPercent?.let { percent ->
-            val density = when (percent) {
-                in 1..66 -> android.webkit.WebSettings.ZoomDensity.FAR
-                in 67..100 -> android.webkit.WebSettings.ZoomDensity.MEDIUM
-                else -> android.webkit.WebSettings.ZoomDensity.MEDIUM
-            }
-            webView?.settings?.setDefaultZoom(density)
-        }
+        applyInitialScale(webView?.settings, zoomPercent ?: 0)
 
-        // Fullscreen: hide system bars based on orientation
         val fullscreen = if (isPortrait) defaultFullscreenVertical else defaultFullscreenHorizontal
         if (fullscreen == true) {
             androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
@@ -434,6 +419,28 @@ class MainActivity : ComponentActivity() {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 window.insetsController?.show(WindowInsetsCompat.Type.systemBars())
             }
+        }
+    }
+
+    /**
+     * Call [android.webkit.WebSettings.setInitialScale] via reflection, since the
+     * compileSdk 37 stub does not declare it (despite being documented at API level 1).
+     * Falls back to [android.webkit.WebSettings.setDefaultZoom] only when reflection fails.
+     */
+    @Suppress("DEPRECATION")
+    private fun applyInitialScale(settings: android.webkit.WebSettings?, percent: Int) {
+        val s = settings ?: return
+        try {
+            val method = android.webkit.WebSettings::class.java
+                .getMethod("setInitialScale", Int::class.javaPrimitiveType!!)
+            method.invoke(s, percent)
+        } catch (_: Exception) {
+            s.setDefaultZoom(
+                when (percent) {
+                    in 1..66 -> android.webkit.WebSettings.ZoomDensity.FAR
+                    else -> android.webkit.WebSettings.ZoomDensity.MEDIUM
+                }
+            )
         }
     }
 
