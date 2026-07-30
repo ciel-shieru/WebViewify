@@ -206,8 +206,24 @@ class MainActivity : ComponentActivity() {
         // PixelCopy requires the Activity context for window-level capture.
         // The 300ms delay lets the compositor finish rendering; bound to
         // lifecycleScope so it auto-cancels on Activity destruction.
+        // ADR-0024: scroll sampling is also gated under the same flag, firing
+        // on every scroll event with a 300ms debounce. The isFirstPageLoaded
+        // guard in HardenedWebViewClient suppresses sampling before first load.
         if (isSystemBarGradientEnabled) {
             webViewClient?.onPageLoadCompleteForSampling = { webView ->
+                lifecycleScope.launch {
+                    delay(300L)
+                    SystemBarColorSampler.sample(this@MainActivity, webView)
+                        .onSuccess { colors ->
+                            sampledColorsState.value = colors
+                            applySystemBarAppearance(colors)
+                        }
+                }
+            }
+            // ADR-0024: scroll-triggered sampling — same debounce and sample pipeline
+            // as page-load sampling. The isFirstPageLoaded guard is internal to
+            // HardenedWebViewClient, so the callback fires only after first load.
+            webViewClient?.onScrollForSampling = { webView, _ ->
                 lifecycleScope.launch {
                     delay(300L)
                     SystemBarColorSampler.sample(this@MainActivity, webView)

@@ -60,14 +60,30 @@ open class HardenedWebViewClient(
     // Used by MainActivity's process-death recovery to apply saved scroll Y.
     var pageLoadCompleteCallback: (() -> Unit)? = null
 
-    // ADR-0022: one-shot callback invoked after each page load for system bar
-    // gradient color sampling. The callback receives the WebView for pixel
-    // sampling. Invoked after onPageFinished and onPageCommitVisible
+    // ADR-0022 / ADR-0023: callback invoked after each page load for system bar
+    // color sampling. The callback receives the WebView for pixel sampling.
+    // Invoked after onPageFinished and onPageCommitVisible
     // (ADR-0023: covers SPA/PWA in-page navigations).
     var onPageLoadCompleteForSampling: ((WebView) -> Unit)? = null
 
+    // ADR-0024: guard that suppresses scroll-triggered sampling until the first
+    // onPageFinished fires. Prevents captures on blank or partially-rendered pages.
+    // Once set to true, never resets — subsequent navigations use page-load sampling.
+    private var isFirstPageLoaded = false
+
+    // ADR-0024: callback invoked on scroll events for system bar color sampling.
+    // The caller-side 300ms debounce limits sampling frequency.
+    var onScrollForSampling: ((WebView, Int) -> Unit)? = null
+
     fun setWebView(webView: WebView) {
         this.webView = webView
+        // ADR-0024: wire scroll listener for system bar color sampling.
+        // OnScrollChangeListener is available at API 23+; minSdk is 26, so no guard needed.
+        webView.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            if (isFirstPageLoaded) {
+                onScrollForSampling?.invoke(webView, scrollY)
+            }
+        }
     }
 
     fun showSnackbar(message: String) {
@@ -218,6 +234,9 @@ open class HardenedWebViewClient(
             Log.d(TAG, "Page finished (origin=${safeHost(url)})")
             setOnLoadingStateChanged(loading = false, error = null)
         }
+        // ADR-0024: arm scroll sampling after the first page load finishes.
+        // Prevents captures on blank or partially-rendered initial viewport.
+        isFirstPageLoaded = true
         val callback = pageLoadCompleteCallback
         if (callback != null) {
             pageLoadCompleteCallback = null
