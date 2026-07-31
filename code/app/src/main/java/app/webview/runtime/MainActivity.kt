@@ -18,7 +18,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -27,8 +26,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.progressSemantics
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -40,10 +37,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,9 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -670,14 +665,16 @@ fun WebViewComposeContent(
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
+        val refreshState = rememberPullToRefreshState()
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars)
                 .windowInsetsPadding(WindowInsets.ime)
                 .pullToRefresh(
-                    enabled = pullToRefreshEnabled,
-                    isRefreshing = isRefreshing,
+                    isRefreshing = pullToRefreshEnabled && isRefreshing,
+                    state = refreshState,
                     onRefresh = {
                         isRefreshing = true
                         onRefresh()
@@ -714,21 +711,6 @@ fun WebViewComposeContent(
                         webViewClient.setWebView(webView)
                         webChromeClient.onWebViewAttached(webView)
                     }
-                )
-            }
-        }
-
-        if (isRefreshing) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(top = 48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .progressSemantics()
                 )
             }
         }
@@ -839,38 +821,4 @@ fun OfflineScreen(
             }
         }
     }
-}
-
-private val PULL_TO_REFRESH_THRESHOLD = 120f
-
-private fun Modifier.pullToRefresh(
-    enabled: Boolean,
-    isRefreshing: Boolean,
-    onRefresh: () -> Unit,
-): Modifier = if (enabled) {
-    composed {
-        pointerInput(isRefreshing) {
-            if (isRefreshing) return@pointerInput
-            var displacement = 0f
-            var triggered = false
-            detectVerticalDragGestures(
-                onDragEnd = {
-                    if (triggered) return@detectVerticalDragGestures
-                    if (displacement > PULL_TO_REFRESH_THRESHOLD) {
-                        onRefresh()
-                        triggered = true
-                    }
-                },
-                onVerticalDrag = { _, dragAmount ->
-                    if (displacement >= 0 && dragAmount > 0) {
-                        displacement += dragAmount
-                    } else {
-                        displacement = 0f
-                    }
-                },
-            )
-        }
-    }
-} else {
-    this
 }
