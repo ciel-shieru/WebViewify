@@ -30,6 +30,21 @@ extensions.configure<KotlinJvmProjectExtension> {
     jvmToolchain {
         languageVersion.set(JavaLanguageVersion.of(21))
     }
+    // -Xannotation-default-target=param-property is default in Kotlin 2.4+
+}
+
+val schemaOutput = File(rootDir.parentFile, "config-schema.json")
+
+tasks.register("generateConfigSchema", JavaExec::class.java) {
+    dependsOn(JavaPlugin.CLASSES_TASK_NAME)
+    outputs.file(schemaOutput)
+
+    mainClass.set("app.webview.generator.ConfigSchemaGenerator")
+    classpath = sourceSets.main.get().output + configurations.runtimeClasspath.get()
+    args(schemaOutput.absolutePath)
+
+    description = "Generates JSON Schema (Draft 2020-12) for the config.yaml spec"
+    group = "webviewify"
 }
 
 gradlePlugin {
@@ -41,10 +56,17 @@ gradlePlugin {
     }
 }
 
+val kotlinxSchemaVersion = "0.5.0"
+
 dependencies {
     api("org.yaml:snakeyaml:2.4")
     implementation(gradleApi())
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
+
+    // kotlinx-schema: annotation definitions (runtime-retention, read by reflection generator)
+    // Isolated to this includeBuild — never reaches generated Android apps or APKs
+    implementation("org.jetbrains.kotlinx:kotlinx-schema-annotations:$kotlinxSchemaVersion")
+    implementation("org.jetbrains.kotlinx:kotlinx-schema-generator-json:$kotlinxSchemaVersion")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.13.0")
     testImplementation("org.junit.platform:junit-platform-launcher:1.13.0")

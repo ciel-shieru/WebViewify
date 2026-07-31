@@ -197,9 +197,16 @@ class WebViewifyPlugin : Plugin<Project> {
             }
         }
 
+        project.tasks.register("generateConfigSchema", DefaultTask::class.java) { task ->
+            task.description = "Generates JSON Schema (Draft 2020-12) for the config.yaml spec"
+            task.group = "webviewify"
+            task.dependsOn(project.gradle.includedBuild("plugin").task(":generateConfigSchema"))
+        }
+
         project.tasks.register("generateWebViewApps", DefaultTask::class.java) { task ->
             task.description = "Generates Android app modules from apps/*/config.yaml"
             task.group = "webviewify"
+            task.dependsOn("generateConfigSchema")
 
             task.doLast {
                 val configFiles = ConfigDiscoverer.discover(projectRoot)

@@ -1,0 +1,412 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "app.webview.generator.config.WebViewAppConfig",
+    "description": "Root configuration schema for a WebViewify-generated Android WebView application",
+    "type": "object",
+    "properties": {
+        "app": {
+            "$ref": "#/$defs/app.webview.generator.config.AppConfig",
+            "description": "Application metadata: name, applicationId, versionName, versionCode"
+        },
+        "site": {
+            "$ref": "#/$defs/app.webview.generator.config.SiteConfig",
+            "description": "Website configuration: startUrl, allowedOrigins, allowedSchemes, subresourceOrigins"
+        },
+        "webView": {
+            "$ref": "#/$defs/app.webview.generator.config.WebViewConfig",
+            "description": "WebView hardening: JavaScript, storage, security, media, and zoom controls"
+        },
+        "permissions": {
+            "type": "array",
+            "description": "Opt-in Android permissions; shorthand names (internet, camera, …) or literal android.permission.* strings",
+            "items": {
+                "type": "string"
+            }
+        },
+        "pushNotifications": {
+            "$ref": "#/$defs/app.webview.generator.config.PushNotificationsConfig",
+            "description": "Push notification integration (web-push or native provider)"
+        },
+        "passkeys": {
+            "$ref": "#/$defs/app.webview.generator.config.PasskeysConfig",
+            "description": "Passkey / WebAuthn via Android Credential Manager"
+        },
+        "nativeUi": {
+            "$ref": "#/$defs/app.webview.generator.config.NativeUiConfig",
+            "description": "Native UI features: top bar, pull-to-refresh, PiP, system bar gradient, etc."
+        },
+        "signing": {
+            "$ref": "#/$defs/app.webview.generator.config.SigningConfig",
+            "description": "Release signing keystore configuration"
+        },
+        "branding": {
+            "$ref": "#/$defs/app.webview.generator.config.BrandingConfig",
+            "description": "App branding overrides such as a custom icon"
+        }
+    },
+    "additionalProperties": false,
+    "required": [
+        "app",
+        "site"
+    ],
+    "$defs": {
+        "app.webview.generator.config.AppConfig": {
+            "type": "object",
+            "description": "Application metadata: name, package ID, and versioning",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Human-readable application name displayed to end users"
+                },
+                "applicationId": {
+                    "type": "string",
+                    "description": "Unique Android package identifier in reverse-DNS format (e.g. com.example.app)"
+                },
+                "versionName": {
+                    "type": "string",
+                    "description": "Human-readable version string (semantic versioning, e.g. 1.0.0)"
+                },
+                "versionCode": {
+                    "type": "integer",
+                    "description": "Monotonically increasing integer for Android version management"
+                }
+            },
+            "required": [
+                "name",
+                "applicationId",
+                "versionName",
+                "versionCode"
+            ],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.SiteConfig": {
+            "type": "object",
+            "description": "Target website settings: start page, allowed navigation origins, and scheme controls",
+            "properties": {
+                "startUrl": {
+                    "type": "string",
+                    "description": "HTTPS URL loaded as the initial page when the app launches"
+                },
+                "allowedOrigins": {
+                    "type": "array",
+                    "description": "HTTPS origins allowed for navigation; may include one-level wildcard forms (https://*.example.com)",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "allowedSchemes": {
+                    "type": "array",
+                    "description": "Extra URI schemes allowed beyond defaults (e.g. mailto, tel, sms)",
+                    "default": [],
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "subresourceOrigins": {
+                    "type": [
+                        "array",
+                        "null"
+                    ],
+                    "description": "Three-state subresource origin filter: absent=null (filter inactive), empty=block all, non-empty=allow listed origins only",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "subresourceBlockSilence": {
+                    "type": [
+                        "array",
+                        "null"
+                    ],
+                    "description": "Origins whose blocked subresource requests should not emit Compose snackbar warnings",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "required": [
+                "startUrl",
+                "allowedOrigins"
+            ],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.WebViewConfig": {
+            "type": "object",
+            "description": "WebView feature flags and security hardening settings",
+            "properties": {
+                "javaScriptEnabled": {
+                    "type": "boolean",
+                    "description": "Enable JavaScript execution in the WebView",
+                    "default": true
+                },
+                "domStorageEnabled": {
+                    "type": "boolean",
+                    "description": "Enable DOM and local storage APIs",
+                    "default": true
+                },
+                "databaseEnabled": {
+                    "type": "boolean",
+                    "description": "Enable WebSQL database support",
+                    "default": true
+                },
+                "enableDownloads": {
+                    "type": "boolean",
+                    "description": "Allow file downloads; requires enableDownloadsJustification when true",
+                    "default": false
+                },
+                "allowFileAccess": {
+                    "type": "boolean",
+                    "description": "Permit navigation to file:// URLs",
+                    "default": false
+                },
+                "allowContentAccess": {
+                    "type": "boolean",
+                    "description": "Permit navigation to content:// URLs",
+                    "default": false
+                },
+                "mixedContentMode": {
+                    "type": "string",
+                    "description": "Mixed content policy; one of: never (block all), always (allow all), compatibility (allow over HTTPS)",
+                    "default": "never"
+                },
+                "safeBrowsing": {
+                    "type": "boolean",
+                    "description": "Enable Safe Browsing via the WebView provider",
+                    "default": true
+                },
+                "allowThirdPartyCookies": {
+                    "type": "boolean",
+                    "description": "Allow third-party cookies; requires allowThirdPartyCookiesJustification when true",
+                    "default": false
+                },
+                "mediaPlaybackRequiresUserGesture": {
+                    "type": "boolean",
+                    "description": "Require user gesture for media playback (blocks autoplay)",
+                    "default": true
+                },
+                "zoom": {
+                    "type": "boolean",
+                    "description": "Allow user pinch-to-zoom gestures on pages",
+                    "default": true
+                },
+                "allowThirdPartyCookiesJustification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Text justification (minimum 10 characters, no sentinels) required when allowThirdPartyCookies is true"
+                },
+                "enableDownloadsJustification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Text justification (minimum 10 characters, no sentinels) required when enableDownloads is true"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.PushNotificationsConfig": {
+            "type": "object",
+            "description": "Push notification integration settings",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "description": "Enable push notification system in the app",
+                    "default": false
+                },
+                "mode": {
+                    "type": "string",
+                    "description": "Delivery mode; one of: none (disabled), web-push (Web Push API), native (system push via provider)",
+                    "default": "none"
+                },
+                "nativeProvider": {
+                    "type": "string",
+                    "description": "Non-GMS native provider; one of: none, unifiedpush (GMS providers like fcm are rejected)",
+                    "default": "none"
+                },
+                "registrationEndpoint": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "HTTPS registration endpoint URL for native push (required when mode is native)"
+                },
+                "allowedOrigins": {
+                    "type": "array",
+                    "description": "Origins authorized to send push messages to this app",
+                    "default": [],
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.PasskeysConfig": {
+            "type": "object",
+            "description": "Passkey and WebAuthn settings using Android Credential Manager",
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "description": "Enable passkey support via the Android Credential Manager API",
+                    "default": false
+                },
+                "relyingPartyId": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Relying party domain that must match an entry in allowedOrigins (required when enabled)"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.NativeUiConfig": {
+            "type": "object",
+            "description": "Native UI feature toggles and behavior flags",
+            "properties": {
+                "topBar": {
+                    "type": "boolean",
+                    "description": "Show native Chrome-style address bar at the top of the screen",
+                    "default": false
+                },
+                "pullToRefresh": {
+                    "type": "boolean",
+                    "description": "Enable pull-to-refresh gesture on the WebView",
+                    "default": true
+                },
+                "offlineScreen": {
+                    "type": "boolean",
+                    "description": "Show a custom offline screen when no network is available",
+                    "default": true
+                },
+                "pipEnabled": {
+                    "type": "boolean",
+                    "description": "Enable Picture-in-Picture mode for video playback",
+                    "default": false
+                },
+                "clearDataAffordance": {
+                    "type": "boolean",
+                    "description": "Show Clear site data option in the overflow menu",
+                    "default": false
+                },
+                "systemBarGradient": {
+                    "type": "boolean",
+                    "description": "Enable gradient blending on system bars based on webpage background colors",
+                    "default": false
+                },
+                "backgroundActivity": {
+                    "type": "boolean",
+                    "description": "Allow the activity to retain state and run in the background",
+                    "default": true
+                },
+                "restoreLastUrlAfterClose": {
+                    "type": "boolean",
+                    "description": "Restore the last visited URL when the app is relaunched",
+                    "default": true
+                },
+                "defaultZoom": {
+                    "oneOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "#/$defs/app.webview.generator.config.OrientationZoomConfig"
+                        }
+                    ],
+                    "description": "Per-orientation default zoom configuration (1-100 range)"
+                },
+                "defaultFullscreen": {
+                    "oneOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "#/$defs/app.webview.generator.config.OrientationFullscreenConfig"
+                        }
+                    ],
+                    "description": "Per-orientation default fullscreen configuration"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.OrientationZoomConfig": {
+            "type": "object",
+            "description": "Orientation-specific default zoom percentages (1-100)",
+            "properties": {
+                "vertical": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ],
+                    "description": "Default zoom percentage in portrait orientation (1-100)"
+                },
+                "horizontal": {
+                    "type": [
+                        "integer",
+                        "null"
+                    ],
+                    "description": "Default zoom percentage in landscape orientation (1-100)"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.OrientationFullscreenConfig": {
+            "type": "object",
+            "description": "Orientation-specific default fullscreen states",
+            "properties": {
+                "vertical": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ],
+                    "description": "Default fullscreen state in portrait orientation"
+                },
+                "horizontal": {
+                    "type": [
+                        "boolean",
+                        "null"
+                    ],
+                    "description": "Default fullscreen state in landscape orientation"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.SigningConfig": {
+            "type": "object",
+            "description": "Release signing keystore configuration",
+            "properties": {
+                "keyAlias": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Key store alias for the release signing certificate"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        },
+        "app.webview.generator.config.BrandingConfig": {
+            "type": "object",
+            "description": "App branding overrides",
+            "properties": {
+                "icon": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Filesystem path to a custom app icon image; auto-scaled for all required densities"
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        }
+    }
+}
