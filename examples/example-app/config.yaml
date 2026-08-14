@@ -1,0 +1,127 @@
+# WebViewify App Configuration Schema
+# ====================================
+#
+# This is a reference config showing all supported keys. Only `app` and `site`
+# are required. All other sections are optional — their defaults apply when
+# omitted. Copy this file as your starting point, uncomment what you need,
+# and adjust values.
+#
+# Required sections:
+#   app  — Application metadata (name, applicationId, versionName, versionCode)
+#   site — Website configuration (startUrl, allowedOrigins)
+#
+# Optional sections (defaults shown):
+#   webView            — WebView feature flags and hardening
+#   permissions        — Opt-in Android permissions (shorthand or android.permission.*)
+#   pushNotifications  — Push notification integration
+#   passkeys           — Passkey / WebAuthn via Credential Manager
+#   nativeUi           — Native UI features and behavior flags
+#   signing            — Release signing keystore config
+#   branding           — App branding overrides (custom icon)
+#
+# Validation notes:
+#   - applicationId must be a valid Android package name (lowercase, dot-separated)
+#   - startUrl must be an absolute HTTPS URL
+#   - allowedOrigins must be HTTPS origins (no path/query/fragment); one wildcard
+#     level allowed (e.g. https://*.example.com) when the bare parent is also listed
+#   - relyingPartyId (when set) must match an entry in allowedOrigins
+#   - allowThirdPartyCookies: true requires allowThirdPartyCookiesJustification
+#   - enableDownloads: true requires enableDownloadsJustification
+#   - pushNotifications.enabled: true requires 'notifications' permission + supported mode
+#   - Removed keys (ADR-0006): appLinks, customTabs — using these will fail parsing
+#
+# Full JSON Schema: config-schema.json
+# Kotlin data classes: plugin/.../config/WebViewAppConfig.kt
+
+# ============================================================================
+# Required: Application metadata
+# ============================================================================
+app:
+  name: Example App
+  applicationId: app.webview.example
+  versionName: 1.0.0
+  versionCode: 1
+
+# ============================================================================
+# Required: Website configuration
+# ============================================================================
+site:
+  startUrl: https://example.com/
+  allowedOrigins:
+    - https://example.com
+  # allowedSchemes: []                  # Extra URI schemes beyond mailto/tel/sms (e.g. "custom-scheme")
+  # subresourceOrigins: null            # null=off, []=block-all, non-empty=allow-listed origins
+  # subresourceBlockSilence: null       # Origins whose blocked subrequests suppress snackbar warnings
+
+# ============================================================================
+# Optional: WebView feature flags and security hardening (defaults shown)
+# ============================================================================
+# webView:
+#   javaScriptEnabled: true             # Enable JS execution
+#   domStorageEnabled: true             # Enable DOM/local storage APIs
+#   databaseEnabled: true               # Enable WebSQL database support
+#   enableDownloads: false              # Allow file downloads (requires justification when true)
+#   allowFileAccess: false              # Permit navigation to file:// URLs
+#   allowContentAccess: false           # Permit navigation to content:// URLs
+#   mixedContentMode: never             # One of: never, always, compatibility
+#   safeBrowsing: true                  # Enable Safe Browsing via WebView provider
+#   allowThirdPartyCookies: false       # Allow third-party cookies (requires justification when true)
+#   mediaPlaybackRequiresUserGesture: true  # Block autoplay
+#   zoom: true                          # Allow pinch-to-zoom
+#   # allowThirdPartyCookiesJustification: ""  # Min 10 chars, no sentinel words (required when true)
+#   # enableDownloadsJustification: ""         # Min 10 chars, no sentinel words (required when true)
+
+# ============================================================================
+# Optional: Opt-in Android permissions
+# ============================================================================
+# permissions: []                       # Shorthands: internet, network_state, microphone,
+#                                        camera, notifications, coarse_location, fine_location
+#                                        Or literal strings: android.permission.<NAME>
+
+# ============================================================================
+# Optional: Push notification integration
+# ============================================================================
+# pushNotifications:
+#   enabled: false                      # Enable push notification system
+#   mode: none                          # One of: none, web-push, native
+#   nativeProvider: none                # One of: none, unifiedpush (GMS/fcm rejected)
+#   # registrationEndpoint: null        # HTTPS endpoint URL (required when mode=native)
+#   allowedOrigins: []                  # Origins authorized to send push messages
+
+# ============================================================================
+# Optional: Passkey / WebAuthn via Credential Manager
+# ============================================================================
+# passkeys:
+#   enabled: false                      # Enable passkey support
+#   # relyingPartyId: null              # Domain matching an allowedOrigins entry (required when enabled)
+
+# ============================================================================
+# Optional: Native UI features and behavior flags
+# ============================================================================
+# nativeUi:
+#   topBar: false                       # Show Chrome-style address bar at top
+#   pullToRefresh: true                 # Enable pull-to-refresh gesture
+#   offlineScreen: true                 # Show custom offline screen when no network
+#   pipEnabled: false                   # Enable Picture-in-Picture for video
+#   clearDataAffordance: false          # Show "Clear site data" in overflow menu
+#   systemBarGradient: false            # Gradient blending on system bars from page colors
+#   backgroundActivity: true            # Retain state and run in background
+#   restoreLastUrlAfterClose: true      # Restore last URL on relaunch
+#   # defaultZoom:                      # Per-orientation zoom (1-100)
+#   #   vertical: null                  # Portrait zoom percentage
+#   #   horizontal: null                # Landscape zoom percentage
+#   # defaultFullscreen:                # Per-orientation fullscreen state
+#   #   vertical: null                  # Portrait fullscreen state
+#   #   horizontal: null                # Landscape fullscreen state
+
+# ============================================================================
+# Optional: Release signing keystore configuration
+# ============================================================================
+# signing:
+#   # keyAlias: null                    # Keystore alias for release builds
+
+# ============================================================================
+# Optional: App branding overrides
+# ============================================================================
+# branding:
+#   # icon: examples/example-app/branding/icon.png  # Path to custom PNG icon (auto-scaled)
