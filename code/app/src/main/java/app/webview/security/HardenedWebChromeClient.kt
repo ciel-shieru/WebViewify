@@ -57,7 +57,7 @@ open class HardenedWebChromeClient(
         val origin = request.origin.toString()
 
         if (!isTrustedOrigin(origin)) {
-            Log.w(TAG, "Permission denied for untrusted origin: $origin")
+            Log.w(TAG, "Permission denied for untrusted origin")
             request.deny()
             return
         }
@@ -67,7 +67,7 @@ open class HardenedWebChromeClient(
         }
 
         if (allowedResources.isEmpty()) {
-            Log.w(TAG, "No allowed resources for origin: $origin")
+            Log.w(TAG, "No allowed resources for origin")
             request.deny()
         } else {
             request.grant(allowedResources.toTypedArray())
@@ -79,7 +79,7 @@ open class HardenedWebChromeClient(
         callback: android.webkit.GeolocationPermissions.Callback
     ) {
         if (!isTrustedOrigin(origin)) {
-            Log.w(TAG, "Geolocation denied for untrusted origin: $origin")
+            Log.w(TAG, "Geolocation denied for untrusted origin")
             callback.invoke(origin, false, false)
             return
         }
@@ -101,7 +101,7 @@ open class HardenedWebChromeClient(
         val origin = webView.url?.toUri()?.host ?: ""
 
         if (!isTrustedOrigin("https://$origin")) {
-            Log.w(TAG, "File chooser denied for untrusted origin: $origin")
+            Log.w(TAG, "File chooser denied for untrusted origin")
             filePathCallback.onReceiveValue(null)
             return true
         }

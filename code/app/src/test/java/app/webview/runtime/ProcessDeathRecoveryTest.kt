@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -28,6 +29,7 @@ class ProcessDeathRecoveryTest {
         webView = mock<WebView>()
         client = HardenedWebViewClient(allowlist, context, helper)
         client.setWebView(webView)
+        client.setNavigationReady(webView, true)
         callbackFireCount = 0
     }
 
@@ -78,6 +80,59 @@ class ProcessDeathRecoveryTest {
 
         assertEquals(2, callbackFireCount)
         assertNull(client.pageLoadCompleteCallback)
+    }
+
+    @Test
+    fun `superseding navigation cancels recovery permanently`() {
+        var cancelled = 0
+        client.pageLoadExpectedUrl = "https://example.com/recovery"
+        client.pageLoadCompleteCallback = { callbackFireCount++ }
+        client.onRecoveryCancelled = { cancelled++ }
+        client.onPageStarted(webView, "https://example.com/other", null)
+        client.onPageFinished(webView, "https://example.com/recovery")
+        assertEquals(1, cancelled)
+        assertEquals(0, callbackFireCount)
+        assertNull(client.pageLoadExpectedUrl)
+    }
+
+    @Test
+    fun `main frame failure cancels recovery`() {
+        var cancelled = 0
+        client.pageLoadExpectedUrl = "https://example.com/recovery"
+        client.pageLoadCompleteCallback = { callbackFireCount++ }
+        client.onRecoveryCancelled = { cancelled++ }
+        val request = mock<android.webkit.WebResourceRequest>()
+        val error = mock<android.webkit.WebResourceError>()
+        whenever(request.isForMainFrame).thenReturn(true)
+        client.onReceivedError(webView, request, error)
+        client.onPageFinished(webView, "https://example.com/recovery")
+        assertEquals(1, cancelled)
+        assertEquals(0, callbackFireCount)
+    }
+
+    @Test
+    fun `replacement ignores stale callbacks and cancels pending recovery`() {
+        var cancelled = 0
+        client.pageLoadExpectedUrl = "https://example.com/recovery"
+        client.pageLoadCompleteCallback = { callbackFireCount++ }
+        client.onRecoveryCancelled = { cancelled++ }
+        val replacement = mock<WebView>()
+        client.setWebView(replacement)
+        client.onPageFinished(webView, "https://example.com/recovery")
+        assertEquals(1, cancelled)
+        assertEquals(0, callbackFireCount)
+        assertNull(client.getCurrentUrl())
+    }
+
+    @Test
+    fun `matching recovery completes once`() {
+        client.pageLoadExpectedUrl = "https://example.com/recovery"
+        client.pageLoadCompleteCallback = { callbackFireCount++ }
+        client.onPageStarted(webView, "https://example.com/recovery", null)
+        client.onPageFinished(webView, "https://example.com/recovery")
+        client.onPageFinished(webView, "https://example.com/recovery")
+        assertEquals(1, callbackFireCount)
+        assertNull(client.pageLoadExpectedUrl)
     }
 
     @Test

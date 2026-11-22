@@ -68,6 +68,7 @@ import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
+import app.webview.security.RecoveryUrlStore
 import app.webview.security.UserDataManager
 import app.webview.ui.SampledBarColors
 import app.webview.ui.SystemBarColorSampler
@@ -75,13 +76,20 @@ import app.webview.ui.SystemBarSolidOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+class RetainedWebViewState : androidx.lifecycle.ViewModel() {
+    var state: Bundle? = null
+    var urls: List<String> = emptyList()
+}
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var originAllowlist: OriginAllowlist
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
     private var webViewClient: HardenedWebViewClient? = null
-    private val webViewState = Bundle()
+    private val retainedState by lazy { androidx.lifecycle.ViewModelProvider(this)[RetainedWebViewState::class.java] }
+    private var recoverySaveSuppressed = false
+    private var recoveryGeneration = 0
     private var isPipMode = false
     private var isPipEnabled = false
 
@@ -149,10 +157,7 @@ class MainActivity : ComponentActivity() {
             }
             val client = webViewClient
             if (client != null && client.handleBackNavigation()) {
-                val wv = client.getWebView()
-                if (wv != null) {
-                    wv.post { wv.goBack() }
-                }
+
             } else {
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
@@ -180,13 +185,6 @@ class MainActivity : ComponentActivity() {
         }
 
         super.onCreate(savedInstanceState)
-        // F-31 per ADR-0020: propagate savedInstanceState into webViewState so
-        // the AndroidView.factory can call WebView.restoreState for scroll,
-        // history, and form-data recovery after configuration changes or
-        // process-death recovery.
-        if (savedInstanceState != null) {
-            webViewState.putAll(savedInstanceState)
-        }
 
         originAllowlist = OriginAllowlist.getInstance(this)
         safeBrowsingHelper = SafeBrowsingHelper()
@@ -204,20 +202,20 @@ class MainActivity : ComponentActivity() {
         defaultFullscreenVertical = getFromAppConfigBooleanNullable("NATIVE_UI_DEFAULT_FULLSCREEN_VERTICAL")
         defaultFullscreenHorizontal = getFromAppConfigBooleanNullable("NATIVE_UI_DEFAULT_FULLSCREEN_HORIZONTAL")
 
-        // ADR-0021: process-death recovery — check SharedPreferences for saved URL.
-        // Only on cold start (no savedInstanceState). The saved URL was already validated
-        // when it was loaded the first time (passed through shouldOverrideUrlLoading).
-        if (savedInstanceState == null && isRestoreLastUrlAfterClose) {
-            val savedUrl = prefs.getString("saved_url", null)
-            if (savedUrl != null && savedUrl.isNotEmpty()) {
-                savedUrlForRecovery = savedUrl
-                savedScrollYForRecovery = prefs.getInt("saved_scroll_y", 0)
+        prefs.edit().remove("saved_url").remove("saved_scroll_y").apply()
+        val recoveryStore = RecoveryUrlStore(this)
+        if (isRestoreLastUrlAfterClose) {
+            val record = recoveryStore.read()
+            if (record != null && originAllowlist.isAllowedForNavigation(record.url)) {
+                savedUrlForRecovery = record.url
+                savedScrollYForRecovery = record.scrollY
                 isProcessDeathRecovery = true
-            }
-        }
+            } else if (record != null) recoveryStore.clear()
+        } else recoveryStore.clear()
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
+        webViewClient?.onNavigationStarted = { recoverySaveSuppressed = false }
         webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
         // ADR-0022 / ADR-0023: wire the color-sampling callback on page load.
@@ -296,7 +294,6 @@ class MainActivity : ComponentActivity() {
                 webChromeClient = webChromeClient,
                 originAllowlist = originAllowlist,
                 safeBrowsingHelper = safeBrowsingHelper,
-                webViewState = webViewState,
                 clearDataAffordanceEnabled = isClearDataAffordanceEnabled,
                 isOnline = isOnline.value,
                 offlineScreenEnabled = isOfflineScreenEnabled,
@@ -313,10 +310,19 @@ class MainActivity : ComponentActivity() {
                     applyDefaultDisplay(webView)
                     WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)
                     CookiePolicy(webView).applyDefaults()
-                    safeBrowsingHelper.enable(webView)
                     webChromeClient.onWebViewAttached(webView)
                     wireOptInManagers(webView)
-                    loadInitialUrl(webView)
+                    if (getFromAppConfigBoolean("WEBVIEW_SAFE_BROWSING", false)) {
+                        safeBrowsingHelper.enable(webView) { ready ->
+                            if (isDestroyed || isFinishing || webViewClient?.getWebView() !== webView) return@enable
+                            webViewClient?.setNavigationReady(webView, ready)
+                            if (ready) loadInitialUrl(webView)
+                            else webViewClient?.showSnackbar("Safe Browsing initialization failed")
+                        }
+                    } else {
+                        webViewClient?.setNavigationReady(webView, true)
+                        loadInitialUrl(webView)
+                    }
                 }
             )
 
@@ -329,6 +335,18 @@ class MainActivity : ComponentActivity() {
                         TextButton(onClick = {
                             showClearDataDialog = false
                             try {
+                                recoveryGeneration++
+                                webViewRef.stopLoading()
+                                recoverySaveSuppressed = true
+                                savedUrlForRecovery = null
+                                isProcessDeathRecovery = false
+                                webViewClient?.pageLoadCompleteCallback = null
+                                webViewClient?.pageLoadExpectedUrl = null
+                                webViewClient?.onRecoveryCancelled = null
+                                RecoveryUrlStore(this@MainActivity).clear()
+                                prefs.edit().remove("saved_scroll_y").remove("saved_url").apply()
+                                retainedState.state = null
+                                retainedState.urls = emptyList()
                                 userDataMgr.clearAllWebViewData(webViewRef)
                                 if (snackbarHostState != null) {
                                     coroutineScope.launch {
@@ -515,6 +533,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         saveStateToPrefs()
+        if (isChangingConfigurations) retainValidatedHistory()
         if (isBackgroundActivity) {
             webViewClient?.getWebView()?.pauseTimers()
         }
@@ -544,7 +563,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        webViewClient?.saveState(outState)
     }
 
     override fun onLowMemory() {
@@ -590,15 +608,49 @@ class MainActivity : ComponentActivity() {
         webViewClient?.loadUrl(url)
     }
 
-    // ADR-0021: load recovered URL if doing process-death recovery, else startUrl.
+    private fun retainValidatedHistory() {
+        val view = webViewClient?.getWebView() ?: return
+        val bundle = Bundle()
+        val history = view.saveState(bundle) ?: return
+        if (history.size !in 1..100) return
+        val urls = (0 until history.size).flatMap { index ->
+            val item = history.getItemAtIndex(index)
+            listOfNotNull(item?.url, item?.originalUrl)
+        }
+        if (urls.size != history.size * 2 || urls.any { !originAllowlist.isAllowedForNavigation(it) }) return
+        val parcel = android.os.Parcel.obtain()
+        val size = try { parcel.writeBundle(bundle); parcel.dataSize() } finally { parcel.recycle() }
+        if (size > 1_000_000) return
+        retainedState.urls = urls
+        retainedState.state = bundle
+    }
+
+    // Restore only a bounded, validated in-memory projection after provider readiness.
     private fun loadInitialUrl(webView: android.webkit.WebView) {
+        val state = retainedState.state
+        val urls = retainedState.urls
+        retainedState.state = null
+        retainedState.urls = emptyList()
+        if (state != null && urls.isNotEmpty() && urls.size <= 200 &&
+            urls.all(originAllowlist::isAllowedForNavigation) && webView.restoreState(state) != null) return
         if (isProcessDeathRecovery && !savedUrlForRecovery.isNullOrEmpty()) {
             val url = savedUrlForRecovery!!
+            val generation = recoveryGeneration
+            fun consumeRecovery() {
+                savedUrlForRecovery = null
+                savedScrollYForRecovery = 0
+                isProcessDeathRecovery = false
+                RecoveryUrlStore(this).clear()
+            }
+            webViewClient?.pageLoadExpectedUrl = url
+            webViewClient?.onRecoveryCancelled = { if (generation == recoveryGeneration) consumeRecovery() }
             webViewClient?.pageLoadCompleteCallback = {
-                if (savedScrollYForRecovery > 0) {
-                    webViewClient?.getWebView()?.scrollTo(0, savedScrollYForRecovery)
+                if (generation == recoveryGeneration && webViewClient?.getWebView() === webView &&
+                    webViewClient?.getCurrentUrl() == url) {
+                    val scrollY = savedScrollYForRecovery
+                    consumeRecovery()
+                    if (scrollY > 0) webView.scrollTo(0, scrollY)
                 }
-                prefs.edit().remove("saved_url").remove("saved_scroll_y").apply()
             }
             if (isOnline.value) {
                 loadUrl(url)
@@ -610,13 +662,16 @@ class MainActivity : ComponentActivity() {
 
     // ADR-0021: persist last URL + scroll Y so process-death recovery works.
     private fun saveStateToPrefs() {
+        if (!isRestoreLastUrlAfterClose) {
+            RecoveryUrlStore(this).clear()
+            prefs.edit().remove("saved_url").remove("saved_scroll_y").apply()
+            return
+        }
+        if (recoverySaveSuppressed) return
         val url = webViewClient?.getCurrentUrl() ?: return
         val scrollY = webViewClient?.getWebView()?.scrollY ?: 0
-        prefs.edit().apply {
-            putString("saved_url", url)
-            putInt("saved_scroll_y", scrollY)
-            apply()
-        }
+        if (!originAllowlist.isAllowedForNavigation(url)) return
+        RecoveryUrlStore(this).save(url, scrollY)
     }
 }
 
@@ -626,7 +681,6 @@ fun WebViewComposeContent(
     webChromeClient: HardenedWebChromeClient,
     originAllowlist: OriginAllowlist,
     safeBrowsingHelper: SafeBrowsingHelper,
-    webViewState: Bundle,
     clearDataAffordanceEnabled: Boolean,
     isOnline: Boolean,
     offlineScreenEnabled: Boolean,
@@ -695,9 +749,6 @@ fun WebViewComposeContent(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            if (webViewState.size() > 0) {
-                                restoreState(webViewState)
-                            }
                             this.webViewClient = webViewClient
                             this.webChromeClient = webChromeClient
                             webViewClient.setWebView(this)

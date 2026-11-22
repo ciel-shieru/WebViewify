@@ -49,7 +49,7 @@ data class WebViewConfig(
     @Description("Mixed content policy; one of: never (block all), always (allow all), compatibility (allow over HTTPS)")
     val mixedContentMode: String = "never",
     @Description("Enable Safe Browsing via the WebView provider")
-    val safeBrowsing: Boolean = true,
+    val safeBrowsing: Boolean = false,
     @Description("Allow third-party cookies; requires allowThirdPartyCookiesJustification when true")
     val allowThirdPartyCookies: Boolean = false,
     @Description("Require user gesture for media playback (blocks autoplay)")

@@ -174,7 +174,7 @@
                 "safeBrowsing": {
                     "type": "boolean",
                     "description": "Enable Safe Browsing via the WebView provider",
-                    "default": true
+                    "default": false
                 },
                 "allowThirdPartyCookies": {
                     "type": "boolean",

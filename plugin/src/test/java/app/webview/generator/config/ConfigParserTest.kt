@@ -162,7 +162,7 @@ class ConfigParserTest {
             assertFalse(config.webView.allowFileAccess)
             assertFalse(config.webView.allowContentAccess)
             assertEquals("never", config.webView.mixedContentMode)
-            assertTrue(config.webView.safeBrowsing)
+            assertFalse(config.webView.safeBrowsing)
             assertFalse(config.webView.allowThirdPartyCookies)
             assertTrue(config.webView.mediaPlaybackRequiresUserGesture)
 

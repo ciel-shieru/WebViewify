@@ -38,6 +38,34 @@ class ConfigValidatorTest {
     private fun validateMany(configs: List<Pair<String, WebViewAppConfig>>) =
         ConfigValidator.validate(configs)
 
+    @Test
+    fun `origins enforce ports and wildcard parents on the same effective port`() {
+        assertTrue(validateSingle(validConfig(startUrl = "https://example.com:8443/"))
+            .any { it.contains("startUrl host must be in allowedOrigins") })
+        assertTrue(validateSingle(validConfig(allowedOrigins = listOf("https://example.com", "https://*.example.com:8443")))
+            .any { it.contains("Wildcard origin") })
+        assertTrue(validateSingle(validConfig(allowedOrigins = listOf("https://example.com:65536")))
+            .any { it.contains("allowedOrigins entry") })
+        assertTrue(validateSingle(validConfig(allowedOrigins = listOf("https://example.com:0")))
+            .any { it.contains("allowedOrigins entry") })
+        assertTrue(validateSingle(validConfig(startUrl = "https://example.com:443/", allowedOrigins = listOf("https://example.com")))
+            .none { it.contains("startUrl host must be in allowedOrigins") })
+    }
+
+    @Test
+    fun `malformed wildcard origins return validation errors without throwing`() {
+        for (origin in listOf("https://*.example.com:", "https://*.example.com:99999", "https://*.*.example.com")) {
+            assertTrue(validateSingle(validConfig(allowedOrigins = listOf("https://example.com", origin)))
+                .any { it.contains("allowedOrigins") })
+            assertTrue(validateSingle(validConfig(subresourceOrigins = listOf(origin)))
+                .any { it.contains("subresourceOrigins") })
+        }
+        assertTrue(validateSingle(validConfig(allowedOrigins = listOf("https://example.0x")))
+            .any { it.contains("allowedOrigins entry") })
+        assertTrue(validateSingle(validConfig(startUrl = "https://example.com:/"))
+            .any { it.contains("startUrl") })
+    }
+
     @Nested
     @DisplayName("applicationId validation")
     inner class ApplicationIdValidation {

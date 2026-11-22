@@ -174,7 +174,7 @@ object ConfigParser {
             allowFileAccess = castBoolOrNull(map["allowFileAccess"]) ?: false,
             allowContentAccess = castBoolOrNull(map["allowContentAccess"]) ?: false,
             mixedContentMode = castStringOrNull(map["mixedContentMode"]) ?: "never",
-            safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: true,
+            safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: false,
             allowThirdPartyCookies = castBoolOrNull(map["allowThirdPartyCookies"]) ?: false,
             mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true,
             zoom = castBoolOrNull(map["zoom"]) ?: true,

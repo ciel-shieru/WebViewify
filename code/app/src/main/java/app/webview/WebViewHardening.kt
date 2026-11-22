@@ -37,7 +37,7 @@ object WebViewHardening {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
             WebSettingsCompat.setSafeBrowsingEnabled(
                 settings,
-                getFromAppConfigBoolean("WEBVIEW_SAFE_BROWSING", true)
+                getFromAppConfigBoolean("WEBVIEW_SAFE_BROWSING", false)
             )
         }
         // F-10 per ADR-0017: register a DownloadListener iff the config opts in.
@@ -72,7 +72,7 @@ object WebViewHardening {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                 dm.enqueue(request)
             } catch (e: Exception) {
-                android.util.Log.w("WebViewHardening", "Failed to enqueue download", e)
+                android.util.Log.w("WebViewHardening", "Failed to enqueue download")
                 runCatching {
                     Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
                 }

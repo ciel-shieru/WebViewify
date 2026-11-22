@@ -107,7 +107,7 @@ class ConfigSchemaGeneratorTest {
         eq(false, props.getJSONObject("allowFileAccess").getBoolean("default"))
         eq(false, props.getJSONObject("allowContentAccess").getBoolean("default"))
         eq("never", props.getJSONObject("mixedContentMode").getString("default"))
-        eq(true, props.getJSONObject("safeBrowsing").getBoolean("default"))
+        eq(false, props.getJSONObject("safeBrowsing").getBoolean("default"))
         eq(false, props.getJSONObject("allowThirdPartyCookies").getBoolean("default"))
         eq(true, props.getJSONObject("mediaPlaybackRequiresUserGesture").getBoolean("default"))
         eq(true, props.getJSONObject("zoom").getBoolean("default"))

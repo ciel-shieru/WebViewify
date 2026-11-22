@@ -42,21 +42,19 @@ class ManifestGenerator {
             ""
         }
 
-        val queries = """
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="mailto" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="tel" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="sms" />
-        </intent>
-    </queries>"""
+        val queries = config.site.allowedSchemes.mapNotNull { scheme ->
+            val action = when (scheme.lowercase()) {
+                "tel" -> "DIAL"
+                "mailto", "sms" -> "SENDTO"
+                else -> return@mapNotNull null
+            }
+            val queryScheme = if (scheme.equals("sms", ignoreCase = true)) "smsto" else scheme
+            """        <intent>
+            <action android:name="android.intent.action.$action" />
+            <data android:scheme="$queryScheme" />
+        </intent>"""
+        }.joinToString("\n").let { if (it.isEmpty()) "" else "\n    <queries>\n$it\n    </queries>" }
+
 
         return """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -72,6 +70,9 @@ $permissions$pipFeature$queries
         android:label="@string/app_name"
         android:icon="@mipmap/${escapeXml(iconName)}"
         android:theme="@style/Theme.WebViewRuntime">
+
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="${config.webView.safeBrowsing}" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
 
         <activity
             android:name="app.webview.runtime.MainActivity"
