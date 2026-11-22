@@ -62,6 +62,13 @@ object ConfigValidator {
     fun validate(config: WebViewAppConfig): List<String> {
         val errors = mutableListOf<String>()
 
+        if (config.app.name.codePoints().anyMatch { c -> c !in 0x20..0xD7FF && c !in 0xE000..0xFFFD && c !in 0x10000..0x10FFFF && c != 0x09 && c != 0x0A && c != 0x0D }) {
+            errors.add("app.name contains characters not permitted in XML")
+        }
+        if (!Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}").matches(config.app.versionName)) {
+            errors.add("versionName must use 1-64 ASCII letters, digits, dots, underscores, plus or hyphen")
+        }
+        if (config.app.versionCode !in 1..2_100_000_000) errors.add("versionCode must be between 1 and 2100000000")
         validateApplicationId(config, errors)
         validateStartUrl(config, errors)
         validateAllowedOrigins(config, errors)

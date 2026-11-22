@@ -24,7 +24,7 @@ class ManifestGenerator {
         }
         val mergedPerms = (permList + derivedPerms).distinct()
         val permissions = if (mergedPerms.isNotEmpty()) {
-            mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
+            mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"${escapeXml(it)}\" />" }
         } else {
             ""
         }
@@ -69,8 +69,8 @@ $permissions$pipFeature$queries
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:label="${escapeXml(config.app.name)}"
-        android:icon="@mipmap/${iconName}"
+        android:label="@string/app_name"
+        android:icon="@mipmap/${escapeXml(iconName)}"
         android:theme="@style/Theme.WebViewRuntime">
 
         <activity

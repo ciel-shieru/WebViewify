@@ -5,30 +5,26 @@ plugins {
 
 // Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
 
-{{GENERATE_DEPENDENCY}}
-tasks.register("cleanBeforeAssemble") {
-    description = "Cleans build outputs before assemble"
-    group = "build"
-    doLast {
-        val buildDir = file("build")
-        if (buildDir.exists()) {
-            buildDir.deleteRecursively()
-            logger.lifecycle("Cleaned build output")
-        }
+val appId = extra["webviewify.appId"] as String
+val appVersionCode = extra["webviewify.versionCode"] as Int
+val appVersionName = extra["webviewify.versionName"] as String
+val signingAlias = extra["webviewify.signingAlias"] as String?
+val slugName = appId.substringAfterLast(".")
+
+tasks.configureEach {
+    if (!name.startsWith("clean") && name !in listOf("tasks", "help", "projects", "properties")) {
+        dependsOn(":generateWebViewApps")
     }
 }
-
 afterEvaluate {
-    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-
-    val cleanApkName = tasks.register("cleanApkName_{{SLUG_NAME}}") {
+    val cleanApkName = tasks.register("cleanApkName_$slugName") {
         doLast {
             val apkDir = file("build/outputs/apk/release")
             if (apkDir.exists()) {
                 apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
-                    val slugDir = file("build/outputs/apk/{{SLUG_NAME}}")
+                    val slugDir = file("build/outputs/apk/$slugName")
                     slugDir.mkdirs()
-                    val newName = "{{APP_ID}}-" + apk.name.substringAfterLast("-")
+                    val newName = "$appId-" + apk.name.substringAfterLast("-")
                         .removeSuffix(".apk") + ".apk"
                     val targetPath = slugDir.path + "/" + newName
                     apk.copyTo(file(targetPath), overwrite = true)
@@ -51,11 +47,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "{{APP_ID}}"
+        applicationId = appId
         minSdk = 26
         targetSdk = 37
-        versionCode = {{VERSION_CODE}}
-        versionName = "{{VERSION_NAME}}"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -63,7 +59,7 @@ android {
         create("release") {
             storeFile = file(System.getenv("KEYSTORE_PATH") ?: "build/signing.jks")
             storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS"){{KEY_ALIAS_FALLBACK}}
+            keyAlias = System.getenv("KEY_ALIAS") ?: signingAlias
             keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
@@ -74,7 +70,7 @@ android {
             isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "{{PROGUARD_PATH}}"
+                rootProject.file("code/app/proguard-rules.pro")
             )
             signingConfig = signingConfigs.getByName("release")
         }

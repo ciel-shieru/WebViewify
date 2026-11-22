@@ -49,6 +49,10 @@ tasks.register("generateConfigSchema", JavaExec::class.java) {
 
 gradlePlugin {
     plugins {
+        create("webviewifySettings") {
+            id = "webviewify.settings"
+            implementationClass = "app.webview.generator.WebViewifySettingsPlugin"
+        }
         create("webviewify") {
             id = "webviewify"
             implementationClass = "app.webview.generator.WebViewifyPlugin"

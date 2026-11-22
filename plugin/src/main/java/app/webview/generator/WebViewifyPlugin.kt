@@ -42,38 +42,15 @@ class WebViewifyPlugin : Plugin<Project> {
 
         val projectRoot = project.rootProject.rootDir
         val codeSourcePath = File(projectRoot, "code/app/src/main")
+        @Suppress("UNCHECKED_CAST")
+        val inventory = project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>
 
         project.tasks.register("validateWebViewAppConfigs", DefaultTask::class.java) { task ->
             task.description = "Validates all apps/*/config.yaml files"
             task.group = "webviewify"
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(projectRoot)
-                if (configFiles.isEmpty()) {
-                    project.logger.lifecycle("No app configs found in apps/")
-                    return@doLast
-                }
-
-                val labeled = mutableListOf<Pair<String, WebViewAppConfig>>()
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    try {
-                        val config = ConfigParser.parse(cf)
-                        labeled.add(Pair(slug, config))
-                    } catch (e: Exception) {
-                        throw RuntimeException("Failed to parse $slug config: ${e.message}")
-                    }
-                }
-
-                val errors = ConfigValidator.validate(labeled)
-                if (errors.isNotEmpty()) {
-                    project.logger.lifecycle("Config validation failed:")
-                    for (err in errors) {
-                        project.logger.error("  - $err")
-                    }
-                    throw RuntimeException("Config validation failed with ${errors.size} error(s)")
-                }
-
+                val labeled = inventory
                 project.logger.lifecycle("All ${labeled.size} app config(s) validated successfully")
             }
         }
@@ -209,28 +186,7 @@ class WebViewifyPlugin : Plugin<Project> {
             task.dependsOn("generateConfigSchema")
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(projectRoot)
-                if (configFiles.isEmpty()) {
-                    project.logger.lifecycle("No app configs found in apps/")
-                    return@doLast
-                }
-
-                val labeled = mutableListOf<Pair<String, WebViewAppConfig>>()
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    try {
-                        val config = ConfigParser.parse(cf)
-                        labeled.add(Pair(slug, config))
-                    } catch (e: Exception) {
-                        throw RuntimeException("Failed to parse $slug config: ${e.message}")
-                    }
-                }
-
-                val errors = ConfigValidator.validate(labeled)
-                if (errors.isNotEmpty()) {
-                    throw RuntimeException("Config validation failed with ${errors.size} error(s)\n${errors.joinToString("\n")}")
-                }
-
+                val labeled = inventory
                 val generator = AppGenerator(projectRoot, codeSourcePath, project.logger)
                 val assetlinksRoot = File(projectRoot, "build/assetlinks")
 
@@ -283,7 +239,11 @@ class WebViewifyPlugin : Plugin<Project> {
     private fun generateAssetLinks(config: WebViewAppConfig, slug: String, assetlinksRoot: File, project: Project) {
         val appId = config.app.applicationId
         val assetlinksDir = File(assetlinksRoot, appId)
-        assetlinksDir.mkdirs()
+        val buildRoot = File(project.rootDir, "build")
+        listOf(buildRoot, assetlinksRoot, assetlinksDir, File(assetlinksDir, "assetlinks.json")).forEach {
+            require(!java.nio.file.Files.isSymbolicLink(it.toPath())) { "AssetLinks path must not contain symbolic links" }
+        }
+        check(assetlinksDir.mkdirs() || assetlinksDir.isDirectory) { "Cannot create AssetLinks directory" }
 
         val generator = DigitalAssetLinksGenerator()
         val content = generator.generate(
@@ -315,16 +275,8 @@ class WebViewifyPlugin : Plugin<Project> {
             return
         }
 
-        val configFiles = ConfigDiscoverer.discover(projectRoot)
-        val labeled = configFiles.mapNotNull { cf ->
-            val slug = cf.parentFile?.name ?: return@mapNotNull null
-            try {
-                val config = ConfigParser.parse(cf)
-                Pair(slug, config)
-            } catch (e: Exception) {
-                null
-            }
-        }.toMap()
+        @Suppress("UNCHECKED_CAST")
+        val labeled = (project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>).toMap()
 
         for ((slug, config) in labeled) {
             registerFinalizeTaskForSlug(project, slug, config, release = true)
@@ -558,15 +510,9 @@ class WebViewifyPlugin : Plugin<Project> {
             task.dependsOn("bundleAllWebViewAppsRelease")
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(project.rootProject.rootDir)
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    val config = try {
-                        ConfigParser.parse(cf)
-                    } catch (e: Exception) {
-                        continue
-                    }
-
+                @Suppress("UNCHECKED_CAST")
+                val inventory = project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>
+                for ((slug, config) in inventory) {
                     val appId = config.app.applicationId
                     val versionName = config.app.versionName
                     val versionCode = config.app.versionCode
@@ -582,8 +528,5 @@ class WebViewifyPlugin : Plugin<Project> {
             }
         }
 
-        generatedSubprojects.forEach { subproject ->
-            subproject.tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-        }
     }
 }
