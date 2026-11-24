@@ -321,6 +321,16 @@ class ConfigValidatorTest {
         }
 
         @Test
+        fun `mixed content requires substantive justification`() {
+            val invalid = validateSingle(validConfig(webView = WebViewConfig(mixedContentMode = "always")))
+            assertTrue(invalid.any { it.contains("mixedContentJustification") })
+            val valid = validateSingle(validConfig(webView = WebViewConfig(
+                mixedContentMode = "always", mixedContentJustification = "Legacy content requires compatibility"
+            )))
+            assertTrue(valid.none { it.contains("mixedContentJustification") })
+        }
+
+        @Test
         fun `invalid mixedContentMode produces error`() {
             val config = validConfig(mixedContentMode = "foo")
             val errors = validateSingle(config)
@@ -429,18 +439,30 @@ class ConfigValidatorTest {
 
         @Test
         fun `known permission shorthand passes`() {
-            val config = validConfig(permissions = listOf("internet", "notifications", "camera"))
+            val config = validConfig(permissions = listOf("internet", "camera"))
             val errors = validateSingle(config)
             val permErrors = errors.filter { it.contains("Unknown permission") }
             assertTrue(permErrors.isEmpty(), "Expected no permission errors, got: $permErrors")
         }
 
         @Test
-        fun `literal android permission passes`() {
+        fun `fine location requires coarse location`() {
+            val errors = validateSingle(validConfig(permissions = listOf("fine_location")))
+            assertTrue(errors.any { it.contains("fine_location requires coarse_location") })
+        }
+
+        @Test
+        fun `notification permission is rejected without a consumer`() {
+            val errors = validateSingle(validConfig(permissions = listOf("notifications")))
+            assertTrue(errors.any { it.contains("Unknown permission shorthand") })
+        }
+
+        @Test
+        fun `literal android permission is rejected`() {
             val config = validConfig(permissions = listOf("android.permission.CAMERA"))
             val errors = validateSingle(config)
             val permErrors = errors.filter { it.contains("Unknown permission") }
-            assertTrue(permErrors.isEmpty(), "Expected no permission errors, got: $permErrors")
+            assertTrue(permErrors.isNotEmpty(), "Expected literal permission to be rejected")
         }
 
         @Test
@@ -470,25 +492,25 @@ class ConfigValidatorTest {
     inner class PushRequirementsValidation {
 
         @Test
-        fun `push enabled with notifications permission and web-push mode passes`() {
+        fun `web-push is rejected until a transport exists`() {
             val config = validConfig(
                 permissions = listOf("internet", "notifications"),
                 pushNotifications = PushNotificationsConfig(enabled = true, mode = "web-push")
             )
             val errors = validateSingle(config)
             val pushErrors = errors.filter { it.contains("pushNotifications") }
-            assertTrue(pushErrors.isEmpty(), "Expected no push errors, got: $pushErrors")
+            assertTrue(pushErrors.any { it.contains("no web or native push transport") }, "Expected unsupported transport error")
         }
 
         @Test
-        fun `push enabled without notifications permission is rejected`() {
+        fun `push enabled is rejected without a transport`() {
             val config = validConfig(
                 permissions = listOf("internet"),
                 pushNotifications = PushNotificationsConfig(enabled = true, mode = "web-push")
             )
             val errors = validateSingle(config)
-            val pushErrors = errors.filter { it.contains("requires 'notifications' in permissions") }
-            assertTrue(pushErrors.isNotEmpty(), "Expected missing-notifications error")
+            val pushErrors = errors.filter { it.contains("no web or native push transport") }
+            assertTrue(pushErrors.isNotEmpty(), "Expected unsupported-transport error")
         }
 
         @Test
@@ -536,7 +558,7 @@ class ConfigValidatorTest {
         }
 
         @Test
-        fun `push native mode with unifiedpush and endpoint passes`() {
+        fun `native push is rejected until a transport exists`() {
             val config = validConfig(
                 permissions = listOf("internet", "notifications"),
                 pushNotifications = PushNotificationsConfig(
@@ -548,7 +570,7 @@ class ConfigValidatorTest {
             )
             val errors = validateSingle(config)
             val pushErrors = errors.filter { it.contains("pushNotifications") }
-            assertTrue(pushErrors.isEmpty(), "Expected no push errors, got: $pushErrors")
+            assertTrue(pushErrors.any { it.contains("no web or native push transport") }, "Expected unsupported transport error")
         }
 
         @Test

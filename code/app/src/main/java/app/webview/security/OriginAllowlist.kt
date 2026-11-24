@@ -8,6 +8,7 @@ import androidx.core.net.toUri
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigNullableList
 import app.webview.config.getFromAppConfigSet
+import app.webview.runtime.BuildConfig
 
 internal fun extractHost(url: String): String? {
     var remaining = url
@@ -141,8 +142,8 @@ open class OriginAllowlist internal constructor(context: Context) {
         }
     }
 
-    fun getAllowedOrigins(): List<String> = allowedOrigins
-    fun getAllowedSchemes(): Set<String> = allowedSchemes
+    fun getAllowedOrigins(): List<String> = allowedOrigins.toList()
+    fun getAllowedSchemes(): Set<String> = allowedSchemes.toSet()
 
     /**
      * ADR-0026: Check if an HTTPS subresource origin is allowed.
@@ -211,12 +212,13 @@ open class OriginAllowlist internal constructor(context: Context) {
     }
 
     private fun loadAllowedOrigins(): List<String> {
+        if (!BuildConfig.DEBUG) return getFromAppConfigNullableList("ALLOWED_ORIGINS") ?: emptyList()
         val fromConfig = getFromAppConfigList("ALLOWED_ORIGINS")
-        val fromPrefs = loadFromPrefs(ALLOWED_ORIGINS_KEY)
-        return fromConfig ?: fromPrefs ?: emptyList()
+        return fromConfig ?: loadFromPrefs(ALLOWED_ORIGINS_KEY) ?: emptyList()
     }
 
     private fun loadAllowedSchemes(): Set<String> {
+        if (!BuildConfig.DEBUG) return getFromAppConfigNullableList("ALLOWED_SCHEMES")?.toSet() ?: emptySet()
         return getFromAppConfigSet("ALLOWED_SCHEMES")
             ?: loadFromPrefsSet(ALLOWED_SCHEMES_KEY)
             ?: emptySet()

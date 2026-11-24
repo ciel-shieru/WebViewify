@@ -194,8 +194,8 @@ class ManifestGeneratorTest {
             )
 
             assertFalse(
-                manifest.contains("<uses-permission"),
-                "Generated manifest must have no permissions:\n$manifest"
+                manifest.lineSequence().any { "<uses-permission" in it && "tools:node=\"remove\"" !in it },
+                "Generated manifest must declare no permissions:\n$manifest"
             )
         }
 

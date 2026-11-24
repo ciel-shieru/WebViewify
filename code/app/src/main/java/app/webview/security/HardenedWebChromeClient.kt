@@ -13,11 +13,13 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
 import app.webview.config.getFromAppConfigList
+import app.webview.config.getFromAppConfigString
 
 open class HardenedWebChromeClient(
     private val originAllowlist: OriginAllowlist,
     private val context: Context,
-    @get:VisibleForTesting internal val permissionShorthands: List<String> = getFromAppConfigList("PERMISSIONS") ?: emptyList()
+    @get:VisibleForTesting internal val permissionShorthands: List<String> = getFromAppConfigList("PERMISSIONS") ?: emptyList(),
+    private val startUrl: String = getFromAppConfigString("START_URL", "")
 ) : WebChromeClient() {
 
     companion object {
@@ -42,55 +44,206 @@ open class HardenedWebChromeClient(
     private var webView: WebView? = null
 
     fun onWebViewAttached(webView: WebView) {
+        if (this.webView !== webView) cancelPending()
         this.webView = webView
     }
 
+    fun onWebViewDetached(view: WebView? = webView) {
+        if (view == null || view !== webView) return
+        cancelPending()
+        webView = null
+    }
+
+    // Set by the host activity; the launcher is registered before it starts.
+    var requestAndroidPermissions: ((Array<String>) -> Unit)? = null
+    private data class Pending(
+        val origin: String,
+        val key: Any,
+        val view: WebView,
+        val permissions: Array<String>,
+        val finish: (Boolean) -> Unit
+    )
+    private val geolocationKey = Any()
+    private var pending: Pending? = null
+    private var dialog: android.app.AlertDialog? = null
+    private var inFlight: Pending? = null
+    private var launchedPermissions: Set<String> = emptySet()
+    private var completedSystemResult: Pair<Pending, Boolean>? = null
+    private var isTopResumed = android.os.Build.VERSION.SDK_INT < 29
+    private var timeoutHandler: android.os.Handler? = null
+    private var timeoutTask: Runnable? = null
+    @VisibleForTesting internal var consentPresenter: ((String, (Boolean) -> Unit) -> Unit)? = null
+
     fun onActivityResumed() {
         isActivityResumed = true
+        completeSystemRequest()
     }
 
     fun onActivityPaused() {
         isActivityResumed = false
+        if (inFlight !== pending) cancelPending()
+    }
+
+    fun onTopResumedChanged(top: Boolean) {
+        isTopResumed = top
+        if (top) completeSystemRequest() else if (inFlight !== pending) cancelPending()
+    }
+
+    fun onNavigationStarted() = cancelPending()
+
+    private fun cancelPending(notify: Boolean = true) {
+        dialog?.dismiss()
+        dialog = null
+        val old = pending
+        pending = null
+        timeoutTask?.let { timeoutHandler?.removeCallbacks(it) }
+        timeoutTask = null
+        completedSystemResult = null
+        if (notify) old?.finish?.invoke(false)
+    }
+
+    private fun sameOrigin(a: String, b: String): Boolean {
+        fun origin(value: String): Triple<String, String, Int>? { return try {
+            val uri = java.net.URI(value)
+            val host = uri.host ?: return null
+            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null || uri.port !in -1..65535 || uri.port == 0) return null
+            Triple("https", host.lowercase(java.util.Locale.ROOT), if (uri.port == -1) 443 else uri.port)
+        } catch (_: Exception) { null } }
+        return origin(a)?.let { it == origin(b) } == true
+    }
+
+    private fun eligible(p: Pending): Boolean = isActivityResumed && isTopResumed && sameOrigin(p.origin, startUrl) && webView === p.view && p.view.isShown &&
+        p.view.url?.let { sameOrigin(p.origin, it) } == true &&
+        originAllowlist.isAllowedOrigin(p.origin)
+
+    private fun beginConsent(origin: String, key: Any, permissions: Array<String>, label: String, finish: (Boolean) -> Unit) {
+        val view = webView
+        val activity = context as? android.app.Activity
+        if (pending != null || inFlight != null || view == null || activity == null) { finish(false); return }
+        val p = Pending(origin, key, view, permissions, finish)
+        if (!eligible(p)) { finish(false); return }
+        pending = p
+        try {
+            val presenter = consentPresenter
+            if (presenter != null) {
+                presenter(label) { accepted -> onConsent(p, accepted) }
+                return
+            }
+            val uri = java.net.URI(p.origin)
+            val host = uri.host.lowercase(java.util.Locale.ROOT)
+            val port = if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"
+            val prompt = android.app.AlertDialog.Builder(activity)
+                .setMessage("Allow https://$host$port to use $label?")
+                .setNegativeButton(android.R.string.cancel) { _, _ -> onConsent(p, false) }
+                .setPositiveButton(android.R.string.ok) { _, _ -> onConsent(p, true) }
+                .setOnCancelListener { onConsent(p, false) }
+                .create()
+            dialog = prompt
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val timeout = Runnable { if (pending === p) cancelPending() }
+            timeoutHandler = handler
+            timeoutTask = timeout
+            handler.postDelayed(timeout, 60_000)
+            prompt.show()
+            for (which in listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE)) {
+                prompt.getButton(which).apply {
+                    filterTouchesWhenObscured = true
+                    setOnTouchListener { _, event ->
+                        event.flags and (android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED or
+                            android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+                    }
+                }
+            }
+        } catch (_: Exception) { cancelPending() }
+    }
+
+    private fun onConsent(p: Pending, accepted: Boolean) {
+        if (pending !== p) return
+        dialog = null
+        if (!accepted || !eligible(p)) { cancelPending(); return }
+        val missing = p.permissions.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            timeoutTask?.let { timeoutHandler?.removeCallbacks(it) }
+            timeoutTask = null
+            pending = null
+            p.finish(true)
+            return
+        }
+        val launcher = requestAndroidPermissions
+        if (launcher == null) { cancelPending(); return }
+        try {
+            val requested = if (android.Manifest.permission.ACCESS_FINE_LOCATION in missing &&
+                android.Manifest.permission.ACCESS_COARSE_LOCATION in p.permissions) {
+                (missing + android.Manifest.permission.ACCESS_COARSE_LOCATION).distinct().toTypedArray()
+            } else missing.toTypedArray()
+            inFlight = p
+            launchedPermissions = requested.toSet()
+            launcher(requested)
+        } catch (_: Exception) {
+            inFlight = null
+            launchedPermissions = emptySet()
+            cancelPending()
+        }
+    }
+
+    fun onAndroidPermissionsResult(result: Map<String, Boolean>) {
+        val launched = inFlight ?: return
+        val approved = launchedPermissions.isNotEmpty() && launchedPermissions.all { result[it] == true }
+        inFlight = null
+        launchedPermissions = emptySet()
+        if (pending !== launched) return
+        completedSystemResult = launched to approved
+        completeSystemRequest()
+    }
+
+    private fun completeSystemRequest() {
+        if (!isActivityResumed || !isTopResumed) return
+        val (p, approved) = completedSystemResult ?: return
+        completedSystemResult = null
+        if (pending !== p) return
+        val granted = approved && eligible(p) && p.permissions.all {
+            androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        timeoutTask?.let { timeoutHandler?.removeCallbacks(it) }
+        timeoutTask = null
+        pending = null
+        p.finish(granted)
     }
 
     override fun onPermissionRequest(request: PermissionRequest) {
-        val origin = request.origin.toString()
-
-        if (!isTrustedOrigin(origin)) {
-            Log.w(TAG, "Permission denied for untrusted origin")
-            request.deny()
-            return
+        val resources = request.resources
+        if (resources.isEmpty() || resources.any { it !in allowedResources }) { request.deny(); return }
+        val permissions = resources.map { resource ->
+            when (resource) {
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
+                else -> { request.deny(); return }
+            }
+        }.distinct().toTypedArray()
+        val label = when {
+            permissions.size > 1 -> "camera and microphone"
+            permissions[0] == android.Manifest.permission.CAMERA -> "camera"
+            else -> "microphone"
         }
-
-        val allowedResources = request.resources.filter { resource ->
-            isResourceAllowed(resource)
-        }
-
-        if (allowedResources.isEmpty()) {
-            Log.w(TAG, "No allowed resources for origin")
-            request.deny()
-        } else {
-            request.grant(allowedResources.toTypedArray())
+        beginConsent(request.origin.toString(), request, permissions, label) { granted ->
+            if (granted) request.grant(resources) else request.deny()
         }
     }
 
-    override fun onGeolocationPermissionsShowPrompt(
-        origin: String,
-        callback: android.webkit.GeolocationPermissions.Callback
-    ) {
-        if (!isTrustedOrigin(origin)) {
-            Log.w(TAG, "Geolocation denied for untrusted origin")
-            callback.invoke(origin, false, false)
-            return
-        }
+    override fun onPermissionRequestCanceled(request: PermissionRequest) {
+        if (pending?.key === request) cancelPending(notify = false)
+    }
 
-        if (!isActivityResumed) {
-            Log.w(TAG, "Geolocation denied - activity not resumed")
-            callback.invoke(origin, false, false)
-            return
-        }
+    override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) {
+        val permissions = mutableListOf<String>()
+        if ("coarse_location" in permissionShorthands) permissions.add(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        if ("fine_location" in permissionShorthands) permissions.add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        if (permissions.isEmpty()) { callback.invoke(origin, false, false); return }
+        beginConsent(origin, geolocationKey, permissions.toTypedArray(), "location") { granted -> callback.invoke(origin, granted, false) }
+    }
 
-        callback.invoke(origin, true, false)
+    override fun onGeolocationPermissionsHidePrompt() {
+        if (pending?.key === geolocationKey) cancelPending(notify = false)
     }
 
     override fun onShowFileChooser(

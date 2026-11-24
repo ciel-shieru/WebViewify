@@ -82,7 +82,7 @@ object ConfigParser {
         "root" to setOf("app", "site", "webView", "permissions", "pushNotifications", "passkeys", "nativeUi", "signing", "branding"),
         "app" to setOf("name", "applicationId", "versionName", "versionCode"),
         "site" to setOf("startUrl", "allowedOrigins", "allowedSchemes", "subresourceOrigins", "subresourceBlockSilence"),
-        "webView" to setOf("javaScriptEnabled", "domStorageEnabled", "databaseEnabled", "enableDownloads", "allowFileAccess", "allowContentAccess", "mixedContentMode", "safeBrowsing", "allowThirdPartyCookies", "mediaPlaybackRequiresUserGesture", "zoom", "allowThirdPartyCookiesJustification", "enableDownloadsJustification"),
+        "webView" to setOf("javaScriptEnabled", "domStorageEnabled", "databaseEnabled", "enableDownloads", "allowFileAccess", "allowContentAccess", "mixedContentMode", "safeBrowsing", "allowThirdPartyCookies", "mediaPlaybackRequiresUserGesture", "zoom", "allowThirdPartyCookiesJustification", "enableDownloadsJustification", "mixedContentJustification"),
         "pushNotifications" to setOf("enabled", "mode", "provider", "nativeProvider", "registrationEndpoint", "allowedOrigins"),
         "passkeys" to setOf("enabled", "relyingPartyId"),
         "nativeUi" to setOf("topBar", "pullToRefresh", "offlineScreen", "pipEnabled", "clearDataAffordance", "systemBarGradient", "backgroundActivity", "restoreLastUrlAfterClose", "defaultZoom", "defaultFullscreen"),
@@ -97,7 +97,7 @@ object ConfigParser {
             require(key is String && key in allowed) { "Unknown key in $section: $key" }
             val nullable = mapOf(
                 "site" to setOf("subresourceOrigins", "subresourceBlockSilence"),
-                "webView" to setOf("allowThirdPartyCookiesJustification", "enableDownloadsJustification"),
+                "webView" to setOf("allowThirdPartyCookiesJustification", "enableDownloadsJustification", "mixedContentJustification"),
                 "pushNotifications" to setOf("registrationEndpoint"), "passkeys" to setOf("relyingPartyId"),
                 "nativeUi" to setOf("defaultZoom", "defaultFullscreen"),
                 "defaultZoom" to setOf("vertical", "horizontal"), "defaultFullscreen" to setOf("vertical", "horizontal"),
@@ -169,7 +169,7 @@ object ConfigParser {
         return WebViewConfig(
             javaScriptEnabled = castBoolOrNull(map["javaScriptEnabled"]) ?: true,
             domStorageEnabled = castBoolOrNull(map["domStorageEnabled"]) ?: true,
-            databaseEnabled = castBoolOrNull(map["databaseEnabled"]) ?: true,
+            databaseEnabled = castBoolOrNull(map["databaseEnabled"]) ?: false,
             enableDownloads = castBoolOrNull(map["enableDownloads"]) ?: false,
             allowFileAccess = castBoolOrNull(map["allowFileAccess"]) ?: false,
             allowContentAccess = castBoolOrNull(map["allowContentAccess"]) ?: false,
@@ -179,7 +179,8 @@ object ConfigParser {
             mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true,
             zoom = castBoolOrNull(map["zoom"]) ?: true,
             allowThirdPartyCookiesJustification = castStringOrNull(map["allowThirdPartyCookiesJustification"]),
-            enableDownloadsJustification = castStringOrNull(map["enableDownloadsJustification"])
+            enableDownloadsJustification = castStringOrNull(map["enableDownloadsJustification"]),
+            mixedContentJustification = castStringOrNull(map["mixedContentJustification"])
         )
     }
 

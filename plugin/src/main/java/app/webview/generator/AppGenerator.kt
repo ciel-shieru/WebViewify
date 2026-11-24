@@ -91,6 +91,15 @@ class AppGenerator(
         val content = generator.generate(config)
 
         File(manifestDir, "AndroidManifest.xml").writeText(content)
+        // Keep profile installation through AndroidX Startup, but omit the
+        // exported shell tooling receiver from production artifacts.
+        val releaseDir = File(dir, "src/release").apply { mkdirs() }
+        File(releaseDir, "AndroidManifest.xml").writeText("""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" tools:node="remove" />
+    </application>
+</manifest>""")
     }
 
     private fun generateAppConfigKt(dir: File, config: WebViewAppConfig) {
@@ -104,12 +113,12 @@ class AppGenerator(
         val subresourceOriginsExpr = when {
             config.site.subresourceOrigins == null -> "val SUBRESOURCE_ORIGINS: List<String>? = null"
             config.site.subresourceOrigins.isEmpty() -> "val SUBRESOURCE_ORIGINS = emptyList<String>()"
-            else -> "val SUBRESOURCE_ORIGINS = listOf(${config.site.subresourceOrigins!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+            else -> "val SUBRESOURCE_ORIGINS = java.util.Collections.unmodifiableList(listOf(${config.site.subresourceOrigins!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }}))"
         }
         val subresourceSilenceExpr = when {
             config.site.subresourceBlockSilence == null -> "val SUBRESOURCE_BLOCK_SILENCE: List<String>? = null"
             config.site.subresourceBlockSilence.isEmpty() -> "val SUBRESOURCE_BLOCK_SILENCE = emptyList<String>()"
-            else -> "val SUBRESOURCE_BLOCK_SILENCE = listOf(${config.site.subresourceBlockSilence!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+            else -> "val SUBRESOURCE_BLOCK_SILENCE = java.util.Collections.unmodifiableList(listOf(${config.site.subresourceBlockSilence!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }}))"
         }
 
         val permissionsBlock = if (config.permissions.isEmpty()) {
@@ -134,12 +143,7 @@ class AppGenerator(
             "val PASSKEYS_RELYING_PARTY_ID: String? = null"
         }
 
-        val mixedContentModeExpr = when (config.webView.mixedContentMode) {
-            "never" -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
-            "always" -> "android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW"
-            "compatibility" -> "android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE"
-            else -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
-        }
+        val mixedContentModeExpr = "\"${escapeKotlin(config.webView.mixedContentMode)}\""
 
         // F-11 / F-10 per ADR-0017: emit justification fields for audit-trail
         // visibility in release builds (logged once at onWebViewReady, then
@@ -164,12 +168,12 @@ object AppConfig {
     const val VERSION_CODE = ${config.app.versionCode}
 
     const val START_URL = "${escapeKotlin(config.site.startUrl)}"
-    val ALLOWED_ORIGINS = listOf($origins)
-    val ALLOWED_SCHEMES = setOf<String>($schemes)
+    val ALLOWED_ORIGINS = java.util.Collections.unmodifiableList(listOf($origins))
+    val ALLOWED_SCHEMES = java.util.Collections.unmodifiableSet(setOf<String>($schemes))
     $subresourceOriginsExpr
     $subresourceSilenceExpr
 
-    val PERMISSIONS = $permissionsBlock
+    val PERMISSIONS = java.util.Collections.unmodifiableList($permissionsBlock)
 
     val WEBVIEW_JAVASCRIPT_ENABLED = ${config.webView.javaScriptEnabled}
     val WEBVIEW_DOM_STORAGE_ENABLED = ${config.webView.domStorageEnabled}
@@ -189,7 +193,7 @@ object AppConfig {
     val PUSH_NOTIFICATIONS_MODE = "${escapeKotlin(config.pushNotifications.mode)}"
     val PUSH_NOTIFICATIONS_NATIVE_PROVIDER = "${escapeKotlin(config.pushNotifications.nativeProvider)}"
     val PUSH_NOTIFICATIONS_REGISTRATION_ENDPOINT: String? = $pushEndpointVal
-    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = listOf<String>($pushOrigins)
+    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = java.util.Collections.unmodifiableList(listOf<String>($pushOrigins))
 
     val PASSKEYS_ENABLED = ${config.passkeys.enabled}
     $relyingPartyVal

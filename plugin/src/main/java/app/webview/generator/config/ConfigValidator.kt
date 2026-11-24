@@ -30,7 +30,6 @@ object ConfigValidator {
         "network_state",
         "microphone",
         "camera",
-        "notifications",
         "coarse_location",
         "fine_location"
     )
@@ -244,39 +243,38 @@ object ConfigValidator {
     private fun validateMixedContentMode(config: WebViewAppConfig, errors: MutableList<String>) {
         if (config.webView.mixedContentMode !in VALID_MIXED_CONTENT_MODES) {
             errors.add("mixedContentMode must be one of: never, always, compatibility. Got: '${config.webView.mixedContentMode}'")
+        } else if (config.webView.mixedContentMode != "never") {
+            val justification = config.webView.mixedContentJustification
+            if (justification.isNullOrBlank()) errors.add("webView.mixedContentJustification is required for mixed content")
+            else validateJustification(justification, "mixedContentJustification", errors)
         }
     }
 
     /**
      * F-19 §4b per ADR-0017: restrict `permissions` entries to the
-     * `ManifestGenerator.mapPermissions` shorthand set or a literal
-     * `android.permission.*`. Reject unknown bare strings (e.g. `camra`)
+     * `ManifestGenerator.mapPermissions` shorthand set. Reject unknown strings
      * with an actionable error.
      */
     private fun validatePermissionsList(config: WebViewAppConfig, errors: MutableList<String>) {
+        if ("fine_location" in config.permissions && "coarse_location" !in config.permissions) {
+            errors.add("fine_location requires coarse_location for Android runtime permission requests")
+        }
         for (perm in config.permissions) {
             if (perm in KNOWN_PERMISSION_SHORTHANDS) continue
-            if (perm.startsWith("android.permission.")) continue
             errors.add(
-                "Unknown permission shorthand '$perm'. Known shorthands: ${KNOWN_PERMISSION_SHORTHANDS.sorted().joinToString(", ")}. " +
-                "Or use a literal 'android.permission.<NAME>'."
+                "Unknown permission shorthand '$perm'. Known shorthands: ${KNOWN_PERMISSION_SHORTHANDS.sorted().joinToString(", ")}. "
             )
         }
     }
 
     /**
-     * F-19 §4c per ADR-0017: if `pushNotifications.enabled: true`, require
-     * `notifications` permission, a supported `mode`, and (for `native`) a
-     * `registrationEndpoint` + non-GMS `nativeProvider`. Reject GMS-native
-     * `provider` to prevent a re-introduction of the F-07/F-32 GMS catalog.
+     * Push delivery is not implemented, so enabled configurations are rejected.
+     * Validate legacy fields as well to give actionable configuration errors.
      */
     private fun validatePushRequirements(config: WebViewAppConfig, errors: MutableList<String>) {
         val push = config.pushNotifications
         if (!push.enabled) return
-
-        if (!config.permissions.contains("notifications")) {
-            errors.add("pushNotifications.enabled requires 'notifications' in permissions (POST_NOTIFICATIONS runtime permission)")
-        }
+        errors.add("pushNotifications.enabled is unsupported: no web or native push transport is implemented")
 
         if (push.mode !in VALID_PUSH_MODES) {
             errors.add("pushNotifications.mode must be one of: ${VALID_PUSH_MODES.sorted().joinToString(", ")}. Got: '${push.mode}'")

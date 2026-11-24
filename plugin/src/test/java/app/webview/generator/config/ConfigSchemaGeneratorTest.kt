@@ -102,7 +102,7 @@ class ConfigSchemaGeneratorTest {
 
         eq(true, props.getJSONObject("javaScriptEnabled").getBoolean("default"))
         eq(true, props.getJSONObject("domStorageEnabled").getBoolean("default"))
-        eq(true, props.getJSONObject("databaseEnabled").getBoolean("default"))
+        eq(false, props.getJSONObject("databaseEnabled").getBoolean("default"))
         eq(false, props.getJSONObject("enableDownloads").getBoolean("default"))
         eq(false, props.getJSONObject("allowFileAccess").getBoolean("default"))
         eq(false, props.getJSONObject("allowContentAccess").getBoolean("default"))

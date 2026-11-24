@@ -157,7 +157,7 @@ class ConfigParserTest {
 
             assertTrue(config.webView.javaScriptEnabled)
             assertTrue(config.webView.domStorageEnabled)
-            assertTrue(config.webView.databaseEnabled)
+            assertFalse(config.webView.databaseEnabled)
             assertFalse(config.webView.enableDownloads)
             assertFalse(config.webView.allowFileAccess)
             assertFalse(config.webView.allowContentAccess)

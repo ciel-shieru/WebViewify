@@ -29,6 +29,13 @@ class ManifestGenerator {
             ""
         }
 
+        // Credentials brings biometric permissions transitively. Keep them only
+        // for apps that opted into passkeys; AndroidX's signature-scoped receiver
+        // permission remains because it protects internal dynamic receivers.
+        val biometricRemoval = if (!config.passkeys.enabled) """
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />""" else ""
+
         val pipFeature = if (config.nativeUi.pipEnabled) {
             "\n    <uses-feature android:name=\"android.software.picture_in_picture\" android:required=\"false\" />"
         } else {
@@ -57,9 +64,10 @@ class ManifestGenerator {
 
 
         return """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-$permissions$pipFeature$queries
+$permissions$biometricRemoval$pipFeature$queries
 
     <application
         android:hardwareAccelerated="true"
@@ -97,17 +105,12 @@ $permissions$pipFeature$queries
             "network_state" to "android.permission.ACCESS_NETWORK_STATE",
             "microphone" to "android.permission.RECORD_AUDIO",
             "camera" to "android.permission.CAMERA",
-            "notifications" to "android.permission.POST_NOTIFICATIONS",
             "coarse_location" to "android.permission.ACCESS_COARSE_LOCATION",
             "fine_location" to "android.permission.ACCESS_FINE_LOCATION"
         )
 
         return permissions.map { perm ->
-            when {
-                shortcuts.containsKey(perm) -> shortcuts[perm]!!
-                perm.startsWith("android.permission.") -> perm
-                else -> perm
-            }
+            requireNotNull(shortcuts[perm]) { "Unknown permission shorthand: $perm" }
         }.distinct()
     }
 

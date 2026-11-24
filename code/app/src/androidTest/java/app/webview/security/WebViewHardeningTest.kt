@@ -180,7 +180,7 @@ class WebViewHardeningTest {
             result = webView.settings.databaseEnabled
         }
 
-        assertTrue("databaseEnabled must be true for IndexedDB support", result)
+        assertFalse("Legacy WebSQL must be disabled by default", result)
     }
 
     @Test

@@ -145,6 +145,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val webPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result -> webChromeClient.onAndroidPermissionsResult(result) }
+
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             if (isPipMode) {
@@ -214,8 +218,12 @@ class MainActivity : ComponentActivity() {
         } else recoveryStore.clear()
 
         webChromeClient = HardenedWebChromeClient(originAllowlist, this)
+        webChromeClient.requestAndroidPermissions = { webPermissionLauncher.launch(it) }
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
-        webViewClient?.onNavigationStarted = { recoverySaveSuppressed = false }
+        webViewClient?.onNavigationStarted = {
+            recoverySaveSuppressed = false
+            webChromeClient.onNavigationStarted()
+        }
         webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
 
         // ADR-0022 / ADR-0023: wire the color-sampling callback on page load.
@@ -513,6 +521,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        webChromeClient.onTopResumedChanged(isTopResumedActivity)
+    }
+
     override fun onPause() {
         webChromeClient.onActivityPaused()
         super.onPause()
@@ -531,6 +544,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        webChromeClient.onNavigationStarted()
         super.onStop()
         saveStateToPrefs()
         if (isChangingConfigurations) retainValidatedHistory()
@@ -573,6 +587,7 @@ class MainActivity : ComponentActivity() {
         connectivityMonitor?.stop()
         connectivityMonitor = null
         webViewClient?.getWebView()?.let { safeBrowsingHelper.disable(it) }
+        webChromeClient.onWebViewDetached()
         webViewClient?.getWebView()?.destroy()
         super.onDestroy()
     }
@@ -761,7 +776,8 @@ fun WebViewComposeContent(
                         webView.webChromeClient = webChromeClient
                         webViewClient.setWebView(webView)
                         webChromeClient.onWebViewAttached(webView)
-                    }
+                    },
+                    onRelease = { webView -> webChromeClient.onWebViewDetached(webView) }
                 )
             }
         }

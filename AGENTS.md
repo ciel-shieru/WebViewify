@@ -70,7 +70,7 @@ These are non-negotiable. Violations will break the app's security model:
 - **Minimal permissions** — Only `INTERNET` by default. Camera, mic, geo, notifications, downloads are opt-in per config.
 - **No third-party SDKs** — No analytics, ad, or tracking dependencies.
 - **No `sharedUserId`** — Each app is single-process.
-- **Safe Browsing** — Enable when WebView provider supports it.
+- **Safe Browsing** — Enable only when explicitly opted in and the WebView provider supports it.
 - **Passkeys via Credential Manager** — Not custom JS bridges.
 - **No Custom Tabs or deep-links (ADR-0006)** — `androidx.browser` dependency removed. No `ACTION_VIEW`/`BROWSABLE`/`autoVerify` intent filters. `MainActivity` ignores `intent.data` and always loads `startUrl`. The `appLinks` and `customTabs` config keys are rejected by validation. Verify containment with `./gradlew verifyConnectionContainment`.
 - **Iframe origins must be allowlisted (ADR-0007)** — Non-main-frame navigations share the same `allowedOrigins`. Third-party iframe origins (CDNs, OAuth, etc.) must appear in `site.allowedOrigins` or the iframe will be blocked.

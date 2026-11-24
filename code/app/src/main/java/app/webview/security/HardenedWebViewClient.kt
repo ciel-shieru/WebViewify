@@ -399,6 +399,7 @@ open class HardenedWebViewClient(
      * The default implementation returns false which causes Android to terminate the host process.
      */
     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+        onNavigationStarted?.invoke()
         Log.e(TAG, "Render process gone: didCrash=${detail.didCrash()}")
         setOnLoadingStateChanged(loading = false, error = "Render process crashed")
         if (detail.didCrash()) {

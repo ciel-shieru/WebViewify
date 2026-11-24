@@ -47,20 +47,18 @@ class PermissionRequestTest {
     }
 
     @Test
-    fun testCameraRequestFromTrustedOriginIsAllowed() {
-        val mockRequest = MockPermissionRequest("https://example.com", arrayOf("camera"))
+    fun testCameraRequestWithoutForegroundWebViewIsDenied() {
+        val mockRequest = MockPermissionRequest("https://example.com", arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
 
         chromeClient.onPermissionRequest(mockRequest)
 
-        assertTrue("Camera request from trusted origin should be granted",
-            mockRequest.isGranted)
-        assertFalse("Camera request from trusted origin should not be denied",
-            mockRequest.isDenied)
+        assertFalse(mockRequest.isGranted)
+        assertTrue(mockRequest.isDenied)
     }
 
     @Test
     fun testCameraRequestFromUntrustedOriginIsDenied() {
-        val mockRequest = MockPermissionRequest("https://evil.attacker.com", arrayOf("camera"))
+        val mockRequest = MockPermissionRequest("https://untrusted.example.com", arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
 
         chromeClient.onPermissionRequest(mockRequest)
 
@@ -72,7 +70,7 @@ class PermissionRequestTest {
 
     @Test
     fun testMicrophoneRequestFromUntrustedOriginIsDenied() {
-        val mockRequest = MockPermissionRequest("https://evil.attacker.com", arrayOf("microphone"))
+        val mockRequest = MockPermissionRequest("https://untrusted.example.com", arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
 
         chromeClient.onPermissionRequest(mockRequest)
 
@@ -81,25 +79,22 @@ class PermissionRequestTest {
     }
 
     @Test
-    fun testMicrophoneRequestFromTrustedOriginIsAllowed() {
-        val mockRequest = MockPermissionRequest("https://example.com", arrayOf("microphone"))
+    fun testMicrophoneRequestWithoutForegroundWebViewIsDenied() {
+        val mockRequest = MockPermissionRequest("https://example.com", arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
 
         chromeClient.onPermissionRequest(mockRequest)
 
-        assertTrue("Microphone request from trusted origin should be granted",
-            mockRequest.isGranted)
-        assertFalse("Microphone request from trusted origin should not be denied",
-            mockRequest.isDenied)
+        assertFalse(mockRequest.isGranted)
+        assertTrue(mockRequest.isDenied)
     }
 
     @Test
-    fun testGeolocationFromTrustedOriginIsAllowed() {
+    fun testGeolocationWithoutOptInIsDenied() {
         val callback = MockGeolocationCallback()
 
         chromeClient.onGeolocationPermissionsShowPrompt("https://example.com", callback)
 
-        assertTrue("Geolocation from trusted origin should be allowed",
-            callback.granted)
+        assertFalse("Geolocation requires opt-in and a foreground WebView", callback.granted)
         assertFalse("Geolocation from trusted origin should not persist",
             callback.callPersist)
     }
@@ -108,7 +103,7 @@ class PermissionRequestTest {
     fun testGeolocationFromUntrustedOriginIsDenied() {
         val callback = MockGeolocationCallback()
 
-        chromeClient.onGeolocationPermissionsShowPrompt("https://evil.attacker.com", callback)
+        chromeClient.onGeolocationPermissionsShowPrompt("https://untrusted.example.com", callback)
 
         assertFalse("Geolocation from untrusted origin must be denied",
             callback.granted)
@@ -129,7 +124,7 @@ class PermissionRequestTest {
     @Test
     fun testFileChooserFromUntrustedOriginIsDenied() {
         val mockCallback = MockFileChooserCallback()
-        val mockWebView = createMockWebView("https://evil.attacker.com")
+        val mockWebView = createMockWebView("https://untrusted.example.com")
 
         val result = chromeClient.onShowFileChooser(mockWebView, mockCallback, mockFileChooserParams())
 
@@ -167,12 +162,12 @@ class PermissionRequestTest {
     }
 
     @Test
-    fun testGeolocationFromSupportOriginIsAllowed() {
+    fun testGeolocationFromSupportOriginWithoutOptInIsDenied() {
         val callback = MockGeolocationCallback()
 
         chromeClient.onGeolocationPermissionsShowPrompt("https://login.example.com", callback)
 
-        assertTrue("Geolocation from support origin should be allowed", callback.granted)
+        assertFalse("Geolocation requires opt-in and a foreground WebView", callback.granted)
     }
 
     private fun createMockWebView(url: String): WebView {
@@ -202,7 +197,7 @@ class MockPermissionRequest(private val origin: String, private val resources: A
     var isDenied = false
     private var grantedResources: Array<String> = emptyArray()
 
-    override fun getOrigin(): String = origin
+    override fun getOrigin(): android.net.Uri = android.net.Uri.parse(origin)
     override fun getResources(): Array<String> = resources
 
     override fun grant(resources: Array<String>) {
@@ -215,11 +210,11 @@ class MockPermissionRequest(private val origin: String, private val resources: A
     }
 }
 
-class MockGeolocationCallback {
+class MockGeolocationCallback : android.webkit.GeolocationPermissions.Callback {
     var granted = false
     var callPersist = false
 
-    fun invoke(origin: String, allow: Boolean, retain: Boolean) {
+    override fun invoke(origin: String, allow: Boolean, retain: Boolean) {
         granted = allow
         callPersist = retain
     }
