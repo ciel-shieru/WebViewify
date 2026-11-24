@@ -13,7 +13,7 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import app.webview.security.StorageIsolation
 import app.webview.security.UserDataManager
@@ -29,7 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class DataIsolationTest {
 
     private lateinit var context: Context
@@ -105,7 +105,7 @@ class DataIsolationTest {
 
             webView.evaluateJavascript(
                 "localStorage.setItem('testKey', 'testValue'); localStorage.getItem('testKey');",
-                object : android.webkit.ValueCallback<String>() {
+                object : android.webkit.ValueCallback<String> {
                     override fun onReceiveValue(value: String?) {
                         result = value
                     }
@@ -197,11 +197,10 @@ class DataIsolationTest {
     fun testNoSharedUserId() {
         val packageInfo = context.packageManager.getPackageInfo(
             context.packageName,
-            android.content.pm.PackageManager.GET_APPLICATION_INFO
+            0
         )
-        val appInfo = packageInfo.applicationInfo
         assertTrue("App must not use sharedUserId (should be null or empty)",
-            appInfo.sharedUserId.isNullOrEmpty())
+            packageInfo.sharedUserId.isNullOrEmpty())
     }
 
     @Test

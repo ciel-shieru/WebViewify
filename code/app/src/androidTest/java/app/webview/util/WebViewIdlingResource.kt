@@ -25,11 +25,11 @@ object WebViewIdlingResource {
 }
 
 fun WebView.waitForPageLoad(timeoutMs: Long = 10_000): Boolean {
-    return waitForPageLoadInternal { url -> !url.isNullOrEmpty() && !url.startsWith("about:") }
+    return waitForPageLoadInternal({ url -> !url.isNullOrEmpty() && !url.startsWith("about:") }, timeoutMs)
 }
 
 fun WebView.waitForFinish(timeoutMs: Long = 10_000): Boolean {
-    return waitForPageLoadInternal { true }
+    return waitForPageLoadInternal({ true }, timeoutMs)
 }
 
 private fun WebView.waitForPageLoadInternal(checker: (String?) -> Boolean, timeoutMs: Long): Boolean {

@@ -194,48 +194,22 @@ object ConfigValidator {
         }
     }
 
-    /**
-     * F-19 §4d per ADR-0017: passkey-enabled release builds must have a real
-     * signing cert fingerprint. The check is: either `KEYSTORE_PATH` env var
-     * points at an existing keystore OR `generated/<slug>/build/signing.jks`
-     * exists.
-     *
-     * The "release build" gate is implemented as: only fire the rule when the
-     * `KEYSTORE_PATH` env var is set, or when `generated/<slug>/build/signing.jks`
-     * is present. In a debug/dev context (no `KEYSTORE_PATH` and no project
-     * keystore), the rule is a no-op — debug builds are permitted to ship with
-     * the `00:00:...` placeholder until ADR-0019's `finalizeAssetLinks` task
-     * regenerates `assetlinks.json` for release builds (per the ADR-0017
-     * "release-build-only" consequence).
-     *
-     * ADR-0019's `finalizeAssetLinks` task regenerates `assetlinks.json` with
-     * the real fingerprint after `assembleRelease`; this rule is the
-     * validation-time guard that makes ADR-0019's task meaningful.
+    /** Validate an explicitly supplied keystore path when passkeys are enabled.
+     * Release certificate verification occurs against the built APK during finalization.
      */
     private fun validatePasskeysCertAvailable(config: WebViewAppConfig, errors: MutableList<String>) {
         if (!config.passkeys.enabled) return
 
         val keystoreFromEnv = System.getenv("KEYSTORE_PATH")
-        val projectKeystore = run {
-            val slug = config.app.applicationId.substringAfterLast(".")
-            File("generated/$slug/build/signing.jks")
-        }
-
-        // Debug-build gate: if neither KEYSTORE_PATH is set nor a project
-        // keystore is present, skip the rule entirely.
-        if (keystoreFromEnv.isNullOrEmpty() && !projectKeystore.isFile) return
-
-        val keystoreFile = if (!keystoreFromEnv.isNullOrEmpty()) {
-            File(keystoreFromEnv)
-        } else {
-            projectKeystore
-        }
+        // Signing is explicit; never infer a module path from the application ID.
+        if (keystoreFromEnv.isNullOrEmpty()) return
+        val keystoreFile = File(keystoreFromEnv)
 
         if (!keystoreFile.isFile) {
             errors.add(
                 "Passkeys enabled but no signing keystore available. Passkeys require the " +
                 "release signing-cert fingerprint in assetlinks.json (per ADR-0019). Set " +
-                "KEYSTORE_PATH or place a keystore at generated/<slug>/build/signing.jks."
+                "KEYSTORE_PATH to an existing keystore."
             )
         }
     }

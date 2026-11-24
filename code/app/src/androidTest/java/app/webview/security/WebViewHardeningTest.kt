@@ -18,8 +18,10 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import app.webview.WebViewHardening
+import app.webview.cookie.CookiePolicy
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class WebViewHardeningTest {
 
     private lateinit var context: Context
@@ -45,7 +47,7 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.javaScriptCanOpenWindowsAutomatically
         }
 
@@ -58,8 +60,8 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
-            result = webView.settings.supportMultipleWindows
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
+            result = webView.settings.supportMultipleWindows()
         }
 
         assertFalse("supportMultipleWindows must be false", result)
@@ -71,7 +73,7 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.allowFileAccess
         }
 
@@ -84,7 +86,7 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.allowContentAccess
         }
 
@@ -97,7 +99,7 @@ class WebViewHardeningTest {
         var mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             mixedContentMode = webView.settings.mixedContentMode
         }
 
@@ -111,7 +113,7 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.allowFileAccessFromFileURLs
         }
 
@@ -124,7 +126,7 @@ class WebViewHardeningTest {
         var result = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.allowUniversalAccessFromFileURLs
         }
 
@@ -137,7 +139,7 @@ class WebViewHardeningTest {
         var result = false
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.mediaPlaybackRequiresUserGesture
         }
 
@@ -150,7 +152,7 @@ class WebViewHardeningTest {
         var result = false
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.domStorageEnabled
         }
 
@@ -163,7 +165,7 @@ class WebViewHardeningTest {
         var result = false
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.javaScriptEnabled
         }
 
@@ -176,7 +178,7 @@ class WebViewHardeningTest {
         var result = false
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             result = webView.settings.databaseEnabled
         }
 
@@ -189,7 +191,7 @@ class WebViewHardeningTest {
         var cacheMode = 0
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             cacheMode = webView.settings.cacheMode
         }
 
@@ -203,9 +205,9 @@ class WebViewHardeningTest {
         var thirdPartyAllowed = true
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             val cookieMgr = CookieManager.getInstance()
-            cookieMgr.setAcceptThirdPartyCookies(webView, false)
+            CookiePolicy(webView).applyDefaults()
             thirdPartyAllowed = cookieMgr.acceptThirdPartyCookies(webView)
         }
 
@@ -219,7 +221,7 @@ class WebViewHardeningTest {
         var userAgent = ""
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             userAgent = webView.settings.userAgentString
         }
 
@@ -233,7 +235,7 @@ class WebViewHardeningTest {
         var layerType = View.LAYER_TYPE_NONE
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
             layerType = webView.layerType
         }
 
@@ -247,8 +249,8 @@ class WebViewHardeningTest {
         var rendererPriority = WebView.RENDERER_PRIORITY_BOUND
 
         instrumentation.runOnMainSync {
-            val webView = WebView(context)
-            rendererPriority = webView.rendererPriorityPolicy
+            val webView = WebView(context).also(WebViewHardening::applyHardening)
+            rendererPriority = webView.rendererRequestedPriority
         }
 
         assertEquals("Renderer priority must be RENDERER_PRIORITY_IMPORTANT",

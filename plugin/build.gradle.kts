@@ -2,11 +2,11 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 buildscript {
     dependencies {
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.10")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
     }
 }
 
-val kotlinVersion = "2.4.10"
+val kotlinVersion = "2.4.21"
 
 plugins {
     id("java-library")
@@ -88,11 +88,10 @@ publishing {
             }
         }
     }
-    repositories {
-        mavenLocal()
-    }
 }
 
 tasks.withType<Test> {
     useJUnitPlatform()
 }
+
+dependencyLocking { lockAllConfigurations() }

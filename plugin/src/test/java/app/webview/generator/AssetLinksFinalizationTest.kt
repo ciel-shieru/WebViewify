@@ -5,6 +5,13 @@ import app.webview.generator.WebViewifyPlugin.Companion.PLACEHOLDER_SENTINEL
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.gradle.api.GradleException
+import app.webview.generator.config.AppConfig
+import app.webview.generator.config.SiteConfig
+import app.webview.generator.config.WebViewAppConfig
+import java.io.File
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -28,6 +35,25 @@ class AssetLinksFinalizationTest {
     companion object {
         private const val APP_ID = "app.webview.exampleapp"
         private const val REAL_FINGERPRINT = "AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89"
+    }
+
+    @TempDir
+    lateinit var metadataDir: File
+
+    @Test
+    fun `release metadata selects exactly the configured unsplit artifact`() {
+        val config = WebViewAppConfig(AppConfig("Fixture", "app.webview.fixture", "1.0", 1), SiteConfig("https://example.com/", listOf("https://example.com")))
+        File(metadataDir, "fixture.apk").writeText("fixture")
+        val metadata = """{"artifactType":{"type":"APK"},"applicationId":"app.webview.fixture","variantName":"release","elements":[{"type":"SINGLE","filters":[],"attributes":[],"versionCode":1,"versionName":"1.0","outputFile":"fixture.apk"}]}"""
+        val file = File(metadataDir, "output-metadata.json")
+        file.writeText(metadata)
+        assertEquals("fixture.apk", WebViewifyPlugin().selectReleaseApk(metadataDir, config).name)
+        file.writeText(metadata.replace("\"versionCode\":1", "\"versionCode\":2"))
+        assertFailsWith<GradleException> { WebViewifyPlugin().selectReleaseApk(metadataDir, config) }
+        file.writeText(metadata.replace("\"filters\":[]", "\"filters\":[{}]"))
+        assertFailsWith<GradleException> { WebViewifyPlugin().selectReleaseApk(metadataDir, config) }
+        file.writeText(metadata.replace("fixture.apk", "../fixture.apk"))
+        assertFailsWith<GradleException> { WebViewifyPlugin().selectReleaseApk(metadataDir, config) }
     }
 
     @Nested
@@ -76,6 +102,27 @@ class AssetLinksFinalizationTest {
             val fingerprint = WebViewifyPlugin().parseApksignerOutput(output)
             assertNotNull(fingerprint, "must extract the SHA-256 digest")
             assertEquals(REAL_FINGERPRINT.lowercase(), fingerprint)
+        }
+
+        @Test
+        fun `extracts digest from build tools 37 scheme-specific output`() {
+            val output = "Number of signers: 1\nV2 Signer: certificate SHA-256 digest: $REAL_FINGERPRINT"
+            assertEquals(REAL_FINGERPRINT.lowercase(), WebViewifyPlugin().parseApksignerOutput(output))
+        }
+
+        @Test
+        fun `rejects different certificate digests across signing schemes`() {
+            val other = "11:".repeat(31) + "11"
+            val output = "Number of signers: 1\nV2 Signer: certificate SHA-256 digest: $REAL_FINGERPRINT\n" +
+                "V3 Signer: certificate SHA-256 digest: $other"
+            assertEquals(null, WebViewifyPlugin().parseApksignerOutput(output))
+        }
+
+        @Test
+        fun `rejects multiple signers`() {
+            val output = "Number of signers: 2\nSigner #1 certificate SHA-256 digest: $REAL_FINGERPRINT\n" +
+                "Signer #2 certificate SHA-256 digest: $REAL_FINGERPRINT"
+            assertEquals(null, WebViewifyPlugin().parseApksignerOutput(output))
         }
 
         @Test

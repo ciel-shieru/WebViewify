@@ -12,7 +12,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import app.webview.util.clearTestOrigins
 import app.webview.util.loadTestOrigins
@@ -24,7 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class PermissionRequestTest {
 
     private lateinit var context: Context
@@ -177,12 +177,10 @@ class PermissionRequestTest {
     }
 
     private fun mockFileChooserParams(): WebChromeClient.FileChooserParams {
-        return object : WebChromeClient.FileChooserParams {
+        return object : WebChromeClient.FileChooserParams() {
             override fun getAcceptTypes(): Array<String?> = arrayOf("image/*", "video/*")
-            override fun getAcceptDescription(): Array<String?> = emptyArray()
-            override fun getCaptureUri(): android.net.Uri? = null
-            override fun isMultiple(): Boolean = false
-            override fun getCaptureEditing(): Boolean = false
+            override fun getMode(): Int = MODE_OPEN
+            override fun isCaptureEnabled(): Boolean = false
             override fun getTitle(): String? = null
             override fun getFilenameHint(): String? = null
             override fun createIntent(): android.content.Intent = android.content.Intent()
@@ -223,7 +221,7 @@ class MockGeolocationCallback : android.webkit.GeolocationPermissions.Callback {
 class MockFileChooserCallback : android.webkit.ValueCallback<Array<android.net.Uri?>> {
     var receivedNull = false
 
-    override fun onReceiveValue(value: Array<android.net.Uri>?) {
+    override fun onReceiveValue(value: Array<android.net.Uri?>?) {
         receivedNull = (value == null)
     }
 }
