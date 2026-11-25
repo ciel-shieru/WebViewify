@@ -49,7 +49,6 @@ class RendererCrashRecoveryTest {
             callbackInvoked = true
             val result = webViewClient.onRenderProcessGone(webView, detail)
             didCrash = detail.didCrash()
-            webView.destroy()
         }
 
         assertTrue("onRenderProcessGone must be callable on HardenedWebViewClient",
@@ -75,7 +74,6 @@ class RendererCrashRecoveryTest {
             val webView = WebView(context)
             val result = webViewClient.onRenderProcessGone(webView, detail)
             handledCorrectly = result
-            webView.destroy()
         }
 
         assertTrue("HardenedWebViewClient.onRenderProcessGone must handle renderer termination",

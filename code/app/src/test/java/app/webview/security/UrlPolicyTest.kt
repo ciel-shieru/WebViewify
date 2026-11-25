@@ -419,7 +419,7 @@ class UrlPolicyTest {
     inner class RendererCrashRecovery {
 
         @Test
-        fun `onRenderProcessGone returns true and reloads`() {
+        fun `onRenderProcessGone destroys the dead view without reloading`() {
             val view: android.webkit.WebView = mock()
             val detail: android.webkit.RenderProcessGoneDetail = mock()
             whenever(detail.didCrash()).thenReturn(true)
@@ -429,7 +429,20 @@ class UrlPolicyTest {
             client.setNavigationReady(view, true)
             val result = client.onRenderProcessGone(view, detail)
             assertTrue(result, "Recovery must return true so the host process is not killed")
-            verify(view).reload()
+            verify(view).destroy()
+            verify(view, org.mockito.Mockito.never()).reload()
+        }
+
+        @Test
+        fun `onRenderProcessGone passes the failed view to its owner`() {
+            val view: android.webkit.WebView = mock()
+            val detail: android.webkit.RenderProcessGoneDetail = mock()
+            client.setWebView(view)
+            var received: android.webkit.WebView? = null
+            client.onRendererGone = { received = it }
+            assertTrue(client.onRenderProcessGone(view, detail))
+            assertTrue(received === view)
+            verify(view, org.mockito.Mockito.never()).reload()
         }
     }
 

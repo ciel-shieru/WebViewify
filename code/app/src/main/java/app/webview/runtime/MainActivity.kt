@@ -87,11 +87,50 @@ class MainActivity : ComponentActivity() {
     private lateinit var safeBrowsingHelper: SafeBrowsingHelper
     private lateinit var webChromeClient: HardenedWebChromeClient
     private var webViewClient: HardenedWebViewClient? = null
+    private val webViewGeneration = mutableStateOf(0)
+    private val clearState get() = app.webview.security.DataClearingCoordinator.state.value
+    private val pageFailed = mutableStateOf(false)
+    private var pendingInitialLoad = false
+    private var activityVisible = false
+    private var rendererRetryPending = false
+    private var rendererRetries = 0
+    private val rendererStopped = mutableStateOf(false)
+    private val destroyedWebViews = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<android.webkit.WebView, Boolean>()
+    )
+    private var samplingJob: kotlinx.coroutines.Job? = null
+
+    private fun releaseWebView(view: android.webkit.WebView, rendererGone: Boolean = false) {
+        if (!destroyedWebViews.add(view)) return
+        if (managerWebView === view) { managerWebView = null; passkeyManager = null; pushManager = null }
+        WebViewHardening.cancelPendingDownload(view)
+        webChromeClient.onWebViewDetached(view, rendererGone)
+        webViewClient?.detachWebView(view)
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+    }
+
+    private fun scheduleBarSample(view: android.webkit.WebView) {
+        if (samplingJob?.isActive == true) return
+        samplingJob = lifecycleScope.launch {
+            delay(300L)
+            if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+                webViewClient?.getWebView() !== view || !view.isAttachedToWindow) return@launch
+            SystemBarColorSampler.sample(this@MainActivity, view).onSuccess { colors ->
+                if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+                    webViewClient?.getWebView() === view && view.isAttachedToWindow) {
+                    sampledColorsState.value = colors
+                    applySystemBarAppearance(colors)
+                }
+            }
+        }
+    }
     private val retainedState by lazy { androidx.lifecycle.ViewModelProvider(this)[RetainedWebViewState::class.java] }
     private var recoverySaveSuppressed = false
     private var recoveryGeneration = 0
     private var isPipMode = false
     private var isPipEnabled = false
+    private var pipTransitionPending = false
 
     // F-22 per ADR-0018: connectivity state. The `NetworkConnectivityMonitor`
     // owns the `ConnectivityManager.NetworkCallback` registration and the
@@ -105,6 +144,7 @@ class MainActivity : ComponentActivity() {
     // F-09 per ADR-0016: opt-in manager state. Held as nullable fields so the
     // idempotency guard in wireOptInManagers can re-wire a fresh instance if
     // a renderer-rebuild path ever recreates the WebView.
+    private var managerWebView: android.webkit.WebView? = null
     private var passkeyManager: PasskeyManager? = null
     private var pushManager: PushNotificationManager? = null
     private var userDataManager: UserDataManager? = null
@@ -222,9 +262,26 @@ class MainActivity : ComponentActivity() {
         webViewClient = HardenedWebViewClient(originAllowlist, this, safeBrowsingHelper)
         webViewClient?.onNavigationStarted = {
             recoverySaveSuppressed = false
+            pageFailed.value = false
             webChromeClient.onNavigationStarted()
         }
-        webViewClient?.setOnNetworkErrorCallback { onNetworkErrorDetected() }
+        webViewClient?.setOnNetworkErrorCallback { pageFailed.value = true }
+        webViewClient?.onRendererGone = { view ->
+            if (webViewClient?.getWebView() === view) {
+                val scroll = savedScrollYForRecovery
+                val url = (webViewClient?.pageLoadExpectedUrl ?: webViewClient?.getLastObservedUrl()
+                    ?: savedUrlForRecovery)?.takeIf(originAllowlist::isAllowedForNavigation)
+                releaseWebView(view, rendererGone = true)
+                if (url != null) {
+                    savedUrlForRecovery = url
+                    savedScrollYForRecovery = scroll
+                    isProcessDeathRecovery = true
+                }
+                rendererStopped.value = true
+                rendererRetryPending = rendererRetries++ < 1
+                resumePendingRenderer()
+            } else releaseWebView(view, rendererGone = true)
+        }
 
         // ADR-0022 / ADR-0023: wire the color-sampling callback on page load.
         // PixelCopy requires the Activity context for window-level capture.
@@ -234,29 +291,8 @@ class MainActivity : ComponentActivity() {
         // on every scroll event with a 300ms debounce. The isFirstPageLoaded
         // guard in HardenedWebViewClient suppresses sampling before first load.
         if (isSystemBarGradientEnabled) {
-            webViewClient?.onPageLoadCompleteForSampling = { webView ->
-                lifecycleScope.launch {
-                    delay(300L)
-                    SystemBarColorSampler.sample(this@MainActivity, webView)
-                        .onSuccess { colors ->
-                            sampledColorsState.value = colors
-                            applySystemBarAppearance(colors)
-                        }
-                }
-            }
-            // ADR-0024: scroll-triggered sampling — same debounce and sample pipeline
-            // as page-load sampling. The isFirstPageLoaded guard is internal to
-            // HardenedWebViewClient, so the callback fires only after first load.
-            webViewClient?.onScrollForSampling = { webView, _ ->
-                lifecycleScope.launch {
-                    delay(300L)
-                    SystemBarColorSampler.sample(this@MainActivity, webView)
-                        .onSuccess { colors ->
-                            sampledColorsState.value = colors
-                            applySystemBarAppearance(colors)
-                        }
-                }
-            }
+            webViewClient?.onPageLoadCompleteForSampling = { scheduleBarSample(it) }
+            webViewClient?.onScrollForSampling = { view, _ -> scheduleBarSample(view) }
         }
 
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -270,7 +306,13 @@ class MainActivity : ComponentActivity() {
         if (isOfflineScreenEnabled) {
             connectivityMonitor = NetworkConnectivityMonitor(
                 connectivityManager = getSystemService(ConnectivityManager::class.java),
-                onConnectivityRestored = { loadStartUrl() },
+                onConnectivityChanged = { online ->
+                    isOnline.value = online
+                    if (online) {
+                        resumePendingRenderer()
+                        if (pendingInitialLoad) loadPendingInitialUrl() else if (pageFailed.value) retryPage()
+                    }
+                },
             ).also { monitor ->
                 monitor.start()
                 isOnline.value = monitor.isOnline
@@ -292,28 +334,50 @@ class MainActivity : ComponentActivity() {
             val coroutineScope = rememberCoroutineScope()
             val successMessage = stringResource(R.string.clear_site_data_success)
             var showClearDataDialog by remember { mutableStateOf(false) }
+            var clearTarget by remember { mutableStateOf<android.webkit.WebView?>(null) }
             val userDataMgr = userDataManager
-            val webViewRef = webViewClient?.getWebView()
             val snackbarHostState = webViewClient?.snackbarHostState
             val sampledColors = sampledColorsState.value
+            val clearResult = app.webview.security.DataClearingCoordinator.lastComplete.value
+            LaunchedEffect(clearResult) {
+                if (clearResult != null) {
+                    snackbarHostState?.showSnackbar(
+                        if (clearResult) successMessage else "Some site data may remain on this WebView provider",
+                        duration = SnackbarDuration.Long
+                    )
+                    app.webview.security.DataClearingCoordinator.lastComplete.value = null
+                }
+            }
 
             WebViewComposeContent(
-                webViewClient = webViewClient!!,
+                webViewClient = requireNotNull(webViewClient),
+                webViewGeneration = webViewGeneration.value,
+                clearingData = clearState.active,
+                clearEpoch = clearState.epoch,
+                rendererStopped = rendererStopped.value,
+                rendererRetryPending = rendererRetryPending,
+                onRendererRetry = { rendererRetries = 0; rendererRetryPending = true; resumePendingRenderer() },
+                onWebViewRelease = { releaseWebView(it) },
                 webChromeClient = webChromeClient,
                 originAllowlist = originAllowlist,
                 safeBrowsingHelper = safeBrowsingHelper,
                 clearDataAffordanceEnabled = isClearDataAffordanceEnabled,
                 isOnline = isOnline.value,
+                pageFailed = pageFailed.value,
                 offlineScreenEnabled = isOfflineScreenEnabled,
                 systemBarGradientEnabled = isSystemBarGradientEnabled,
                 sampledColors = sampledColors,
                 statusBarHeight = statusBarHeight,
                 navBarHeight = navBarHeight,
-                onRetryLoad = { loadStartUrl() },
-                onClearSiteDataRequested = { showClearDataDialog = true },
+                onRetryLoad = { retryPage() },
+                onClearSiteDataRequested = {
+                    clearTarget = webViewClient?.getWebView()
+                    showClearDataDialog = clearTarget != null
+                },
                 pullToRefreshEnabled = isPullToRefreshEnabled,
                 onRefresh = { webViewClient?.reload() },
                 onWebViewReady = { webView ->
+                    if (activityVisible && isBackgroundActivity) webView.resumeTimers()
                     WebViewHardening.applyHardening(webView)
                     applyDefaultDisplay(webView)
                     WebViewHardening.applyDebugSettings(webView, BuildConfig.DEBUG)
@@ -324,17 +388,19 @@ class MainActivity : ComponentActivity() {
                         safeBrowsingHelper.enable(webView) { ready ->
                             if (isDestroyed || isFinishing || webViewClient?.getWebView() !== webView) return@enable
                             webViewClient?.setNavigationReady(webView, ready)
-                            if (ready) loadInitialUrl(webView)
+                            if (ready) { pendingInitialLoad = true; loadPendingInitialUrl() }
                             else webViewClient?.showSnackbar("Safe Browsing initialization failed")
                         }
                     } else {
                         webViewClient?.setNavigationReady(webView, true)
-                        loadInitialUrl(webView)
+                        pendingInitialLoad = true
+                        loadPendingInitialUrl()
                     }
                 }
             )
 
-            if (showClearDataDialog && userDataMgr != null && webViewRef != null) {
+            val target = clearTarget
+            if (showClearDataDialog && userDataMgr != null && target != null) {
                 AlertDialog(
                     onDismissRequest = { showClearDataDialog = false },
                     title = { Text(stringResource(R.string.clear_site_data_confirm_title)) },
@@ -342,9 +408,12 @@ class MainActivity : ComponentActivity() {
                     confirmButton = {
                         TextButton(onClick = {
                             showClearDataDialog = false
+                            clearTarget = null
+                            if (webViewClient?.getWebView() !== target || target in destroyedWebViews) return@TextButton
+                            val lease = app.webview.security.DataClearingCoordinator.begin() ?: return@TextButton
                             try {
                                 recoveryGeneration++
-                                webViewRef.stopLoading()
+                                target.stopLoading()
                                 recoverySaveSuppressed = true
                                 savedUrlForRecovery = null
                                 isProcessDeathRecovery = false
@@ -355,16 +424,15 @@ class MainActivity : ComponentActivity() {
                                 prefs.edit().remove("saved_scroll_y").remove("saved_url").apply()
                                 retainedState.state = null
                                 retainedState.urls = emptyList()
-                                userDataMgr.clearAllWebViewData(webViewRef)
-                                if (snackbarHostState != null) {
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            message = successMessage,
-                                            duration = SnackbarDuration.Long
-                                        )
-                                    }
-                                }
+                                target.clearCache(true)
+                                target.clearHistory()
+                                target.clearFormData()
+                                target.clearSslPreferences()
+                                releaseWebView(target)
+                                app.webview.security.DataClearingCoordinator.delete(applicationContext, lease)
                             } catch (e: Exception) {
+                                app.webview.security.DataClearingCoordinator.finish(lease, false)
+                                webViewGeneration.value++
                                 if (snackbarHostState != null) {
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar(
@@ -385,20 +453,6 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-        }
-    }
-
-    /**
-     * F-22 per ADR-0018: callback hook from `HardenedWebViewClient.onReceivedError`
-     * when a `WebResourceError` indicates a network-unavailable class
-     * (HOST_LOOKUP, CONNECT, IO, TIMEOUT). Flip the connectivity state to
-     * offline so the offline screen renders.
-     */
-    internal fun onNetworkErrorDetected() {
-        val monitor = connectivityMonitor ?: return
-        if (monitor.isOnline) {
-            monitor.forceOffline()
-            isOnline.value = false
         }
     }
 
@@ -488,9 +542,8 @@ class MainActivity : ComponentActivity() {
      * without leaking the old manager instances.
      */
     private fun wireOptInManagers(webView: android.webkit.WebView) {
-        if (passkeyManager != null && pushManager != null && (!isClearDataAffordanceEnabled || userDataManager != null)) {
-            return
-        }
+        if (managerWebView === webView) return
+        managerWebView = webView
         val state = OptInManagerWireUp.wireUp(
             context = this,
             webView = webView,
@@ -510,7 +563,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        pipTransitionPending = false
         webChromeClient.onActivityResumed()
+        webViewClient?.getWebView()?.onResume()
         // Re-propagate connectivity state on resume: a background
         // foreground→background→foreground transition can lose the
         // callback registration on some devices, so re-sync the
@@ -528,50 +583,43 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         webChromeClient.onActivityPaused()
+        if (!isInPictureInPictureMode && !pipTransitionPending) webChromeClient.onHideCustomView()
+        webViewClient?.getWebView()?.let {
+            WebViewHardening.cancelPendingDownload(it)
+            if (!isInPictureInPictureMode && !pipTransitionPending) it.onPause()
+        }
         super.onPause()
     }
 
     override fun onStart() {
         super.onStart()
+        activityVisible = true
+        resumePendingRenderer()
+        loadPendingInitialUrl()
         if (isBackgroundActivity) {
             webViewClient?.getWebView()?.resumeTimers()
         }
     }
 
     override fun onUserLeaveHint() {
+        pipTransitionPending = isPipEnabled
         saveStateToPrefs()
         super.onUserLeaveHint()
     }
 
     override fun onStop() {
+        activityVisible = false
+        if (!isInPictureInPictureMode) {
+            if (pipTransitionPending) webViewClient?.getWebView()?.onPause()
+            webChromeClient.onHideCustomView()
+        }
+        pipTransitionPending = false
         webChromeClient.onNavigationStarted()
         super.onStop()
         saveStateToPrefs()
         if (isChangingConfigurations) retainValidatedHistory()
         if (isBackgroundActivity) {
             webViewClient?.getWebView()?.pauseTimers()
-        }
-    }
-
-    // ADR-0021: onTrimMemory memory-pressure response.
-    // All TRIM_MEMORY_* levels are deprecated except TRIM_MEMORY_UI_HIDDEN and
-    // TRIM_MEMORY_BACKGROUND. See:
-    // https://developer.android.com/topic/performance/vitals/lmk
-    // We only react to the two non-deprecated levels:
-    // - TRIM_MEMORY_UI_HIDDEN (20): Activity's UI just moved to the background.
-    // - TRIM_MEMORY_BACKGROUND (40): Process is on the background MRU list.
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        when (level) {
-            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
-                // UI went background; hint GC to free memory.
-                System.gc()
-            }
-
-            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
-                // Process is backgrounded; hint GC to increase survival chances.
-                System.gc()
-            }
         }
     }
 
@@ -586,9 +634,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         connectivityMonitor?.stop()
         connectivityMonitor = null
-        webViewClient?.getWebView()?.let { safeBrowsingHelper.disable(it) }
-        webChromeClient.onWebViewDetached()
-        webViewClient?.getWebView()?.destroy()
+        webViewClient?.getWebView()?.let { releaseWebView(it) }
         super.onDestroy()
     }
 
@@ -610,6 +656,29 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         webViewClient?.getWebView()?.let { applyDefaultDisplay(it) }
+    }
+
+    private fun resumePendingRenderer() {
+        if (!rendererRetryPending || !activityVisible || !isOnline.value || clearState.active) return
+        rendererRetryPending = false
+        rendererStopped.value = false
+        webViewGeneration.value++
+    }
+
+    private fun loadPendingInitialUrl() {
+        val client = webViewClient ?: return
+        val view = client.getWebView() ?: return
+        if (!pendingInitialLoad || !activityVisible || !isOnline.value || !client.navigationReady) return
+        pendingInitialLoad = false
+        loadInitialUrl(view)
+    }
+
+    private fun retryPage() {
+        if (!isOnline.value) return
+        pageFailed.value = false
+        if (pendingInitialLoad) { loadPendingInitialUrl(); return }
+        val destination = webViewClient?.getLastObservedUrl()?.takeIf(originAllowlist::isAllowedForNavigation)
+        if (destination != null) loadUrl(destination) else loadStartUrl()
     }
 
     private fun loadStartUrl() {
@@ -649,7 +718,7 @@ class MainActivity : ComponentActivity() {
         if (state != null && urls.isNotEmpty() && urls.size <= 200 &&
             urls.all(originAllowlist::isAllowedForNavigation) && webView.restoreState(state) != null) return
         if (isProcessDeathRecovery && !savedUrlForRecovery.isNullOrEmpty()) {
-            val url = savedUrlForRecovery!!
+            val url = savedUrlForRecovery ?: return
             val generation = recoveryGeneration
             fun consumeRecovery() {
                 savedUrlForRecovery = null
@@ -693,11 +762,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun WebViewComposeContent(
     webViewClient: HardenedWebViewClient,
+    webViewGeneration: Int,
+    clearingData: Boolean,
+    clearEpoch: Long,
+    rendererStopped: Boolean,
+    rendererRetryPending: Boolean,
+    onRendererRetry: () -> Unit,
+    onWebViewRelease: (android.webkit.WebView) -> Unit,
     webChromeClient: HardenedWebChromeClient,
     originAllowlist: OriginAllowlist,
     safeBrowsingHelper: SafeBrowsingHelper,
     clearDataAffordanceEnabled: Boolean,
     isOnline: Boolean,
+    pageFailed: Boolean,
     offlineScreenEnabled: Boolean,
     systemBarGradientEnabled: Boolean,
     sampledColors: SampledBarColors?,
@@ -750,12 +827,7 @@ fun WebViewComposeContent(
                     }
                 )
         ) {
-            if (offlineScreenEnabled && !isOnline) {
-                OfflineScreen(
-                    onRetry = onRetryLoad,
-                    isRetryEnabled = isOnline,
-                )
-            } else {
+            if (!clearingData && !rendererStopped) androidx.compose.runtime.key(webViewGeneration, clearEpoch) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
@@ -777,8 +849,14 @@ fun WebViewComposeContent(
                         webViewClient.setWebView(webView)
                         webChromeClient.onWebViewAttached(webView)
                     },
-                    onRelease = { webView -> webChromeClient.onWebViewDetached(webView) }
+                    onRelease = onWebViewRelease
                 )
+            }
+            if (rendererStopped && !rendererRetryPending) {
+                TextButton(onClick = onRendererRetry) { Text("Retry page") }
+            }
+            if (offlineScreenEnabled && (!isOnline || pageFailed)) {
+                OfflineScreen(onRetry = onRetryLoad, isRetryEnabled = isOnline)
             }
         }
 

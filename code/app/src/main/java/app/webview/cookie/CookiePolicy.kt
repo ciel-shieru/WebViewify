@@ -29,13 +29,6 @@ class CookiePolicy(private val webView: WebView) {
         webView.clearHistory()
     }
 
-    fun clearForOrigin(origin: String) {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.removeAllCookies(null)
-        cookieManager.flush()
-        android.webkit.WebStorage.getInstance().deleteOrigin(origin)
-    }
-
     fun isThirdPartyCookieAllowed(): Boolean {
         return CookieManager.getInstance().acceptThirdPartyCookies(webView)
     }

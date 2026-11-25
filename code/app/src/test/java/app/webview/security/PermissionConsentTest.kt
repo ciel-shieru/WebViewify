@@ -123,6 +123,16 @@ class PermissionConsentTest {
         verify(request, never()).grant(any())
     }
 
+    @Test fun `dead renderer cleanup does not answer its pending request`() {
+        val request = camera()
+        client.onPermissionRequest(request)
+        val stale = assertNotNull(decision)
+        client.onWebViewDetached(view, rendererGone = true)
+        stale(true)
+        verify(request, never()).deny()
+        verify(request, never()).grant(any())
+    }
+
     @Test fun `releasing old view does not cancel newer view prompt`() {
         val newer = mock<WebView>()
         whenever(newer.isShown).thenReturn(true)

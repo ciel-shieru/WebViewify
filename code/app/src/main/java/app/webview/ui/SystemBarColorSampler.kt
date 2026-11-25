@@ -10,6 +10,7 @@ import android.view.PixelCopy
 import android.view.PixelCopy.OnPixelCopyFinishedListener
 import android.webkit.WebView
 import androidx.annotation.ColorInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -59,14 +60,16 @@ object SystemBarColorSampler {
                 cont.resume(outcome) { }
                 bitmap.recycle()
             }
-            PixelCopy.request(
+            try { PixelCopy.request(
                 activity.window,
                 rect,
                 bitmap,
                 listener,
                 Handler(activity.mainLooper)
-            )
-            cont.invokeOnCancellation { bitmap.recycle() }
+            ) } catch (e: Exception) {
+                bitmap.recycle()
+                cont.resume(Result.failure(e)) { }
+            }
         }
 
     /**
@@ -123,6 +126,8 @@ object SystemBarColorSampler {
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Sampling error", e)
             Result.failure(e)

@@ -118,27 +118,38 @@ class ConnectivityManagerTest {
         @Test
         fun `onLost flips isOnline to false when activeNetwork is null`() {
             whenever(mockConnectivityManager.activeNetwork).thenReturn(null)
-            capturedCallback!!.onAvailable(mock<Network>())
+            val network = mock<Network>()
+            capturedCallback!!.onAvailable(network)
             assert(monitor.isOnline)
-            capturedCallback!!.onLost(mock<Network>())
+            capturedCallback!!.onLost(network)
             assert(!monitor.isOnline) { "isOnline must be false after onLost when activeNetwork is null" }
         }
 
         @Test
-        fun `onLost does NOT flip isOnline when activeNetwork is still available`() {
-            val activeNetwork = mock<Network>()
-            whenever(mockConnectivityManager.activeNetwork).thenReturn(activeNetwork)
-            capturedCallback!!.onAvailable(activeNetwork)
+        fun `onLost marks the reported network offline even if activeNetwork is stale`() {
+            val lost = mock<Network>()
+            whenever(mockConnectivityManager.activeNetwork).thenReturn(lost)
+            capturedCallback!!.onAvailable(lost)
+            capturedCallback!!.onLost(lost)
+            assert(!monitor.isOnline)
+        }
+
+        @Test
+        fun `onLost keeps a replacement active network online`() {
+            val lost = mock<Network>()
+            val replacement = mock<Network>()
+            capturedCallback!!.onAvailable(lost)
+            capturedCallback!!.onAvailable(replacement)
+            capturedCallback!!.onLost(lost)
             assert(monitor.isOnline)
-            capturedCallback!!.onLost(activeNetwork)
-            assert(monitor.isOnline) { "isOnline must stay true when activeNetwork is still available after onLost" }
         }
 
         @Test
         fun `onUnavailable flips isOnline to false when activeNetwork is null`() {
             whenever(mockConnectivityManager.activeNetwork).thenReturn(null)
-            capturedCallback!!.onAvailable(mock<Network>())
-            assert(monitor.isOnline)
+            val network = mock<Network>()
+            capturedCallback!!.onAvailable(network)
+            capturedCallback!!.onLost(network)
             capturedCallback!!.onUnavailable()
             assert(!monitor.isOnline) { "isOnline must be false after onUnavailable when activeNetwork is null" }
         }

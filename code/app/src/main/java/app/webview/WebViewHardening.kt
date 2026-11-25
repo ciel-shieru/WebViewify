@@ -15,6 +15,11 @@ import app.webview.config.getFromAppConfigString
 import app.webview.security.OriginAllowlist
 
 object WebViewHardening {
+    private val downloadDialogs = java.util.WeakHashMap<WebView, android.app.AlertDialog>()
+
+    fun cancelPendingDownload(webView: WebView) {
+        downloadDialogs.remove(webView)?.dismiss()
+    }
 
     fun applyHardening(webView: WebView) {
         val settings = webView.settings
@@ -46,39 +51,53 @@ object WebViewHardening {
         // When `false` (the default and the posture for all 10 current configs),
         // no listener is registered, so any download attempt is silently blocked.
         if (getFromAppConfigBoolean("WEBVIEW_ENABLE_DOWNLOADS", false)) {
-            webView.setDownloadListener(createDownloadListener(webView.context))
+            webView.setDownloadListener(createDownloadListener(webView.context, webView))
         }
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
     }
 
-    private fun createDownloadListener(context: Context): DownloadListener {
+    // DownloadManager controls redirects and transfer size after enqueue; the declared
+    // size check below is not a hard transfer limit.
+    private fun createDownloadListener(context: Context, webView: WebView): DownloadListener {
         val allowlist = runCatching { OriginAllowlist.getInstance(context) }.getOrNull()
-        return DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-            // Defence in depth: the request already passed shouldInterceptRequest's
-            // origin check, but the download MIME-sniffing path can diverge, so we
-            // re-validate against the allowlist before dispatching to DownloadManager.
-            if (allowlist != null && !allowlist.isAllowedOrigin(url)) {
-                android.util.Log.w("WebViewHardening", "Blocked download from non-allowlisted URL")
-                return@DownloadListener
-            }
-            try {
-                val request = DownloadManager.Request(Uri.parse(url))
-                request.setMimeType(mimetype)
-                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                request.setAllowedOverMetered(true)
-                request.setAllowedOverRoaming(false)
-                if (!contentDisposition.isNullOrEmpty()) {
-                    request.setTitle(contentDisposition)
-                }
-                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                dm.enqueue(request)
-            } catch (e: Exception) {
-                android.util.Log.w("WebViewHardening", "Failed to enqueue download")
-                runCatching {
-                    Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
-                }
-            }
+        return DownloadListener { url, _, contentDisposition, mimetype, contentLength ->
+            val activity = context as? android.app.Activity ?: return@DownloadListener
+            val source = webView.url ?: return@DownloadListener
+            if (allowlist == null || !allowlist.isAllowedForNavigation(url) ||
+                !allowlist.isAllowedForNavigation(source) || !webView.isShown || !webView.isAttachedToWindow ||
+                activity !is androidx.lifecycle.LifecycleOwner ||
+                !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+                contentLength <= 0L || contentLength > 100L * 1024 * 1024 ||
+                mimetype.isNullOrBlank() || mimetype.length > 127 ||
+                !mimetype.matches(Regex("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+")) ||
+                (contentDisposition?.length ?: 0) > 1024) return@DownloadListener
+            val filename = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype)
+                .replace(Regex("[^A-Za-z0-9._-]"), "_").take(128).trim('.').ifBlank { "download" }
+            cancelPendingDownload(webView)
+            val dialog = android.app.AlertDialog.Builder(activity)
+                .setTitle("Download file?")
+                .setMessage("$filename (${contentLength / 1024} KiB). The download provider may follow redirects and the actual size may differ.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Download") { _, _ ->
+                    if (activity.isFinishing || activity.isDestroyed || !webView.isShown || !webView.isAttachedToWindow ||
+                        !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) ||
+                        webView.url != source || !allowlist.isAllowedForNavigation(url)) return@setPositiveButton
+                    try {
+                        val request = DownloadManager.Request(Uri.parse(url))
+                        request.setMimeType(mimetype)
+                        request.setTitle(filename)
+                        request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                        request.setAllowedOverMetered(true)
+                        request.setAllowedOverRoaming(false)
+                        (context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Download failed", Toast.LENGTH_SHORT).show()
+                    }
+                }.create()
+            downloadDialogs[webView] = dialog
+            dialog.setOnDismissListener { if (downloadDialogs[webView] === dialog) downloadDialogs.remove(webView) }
+            dialog.show()
         }
     }
 

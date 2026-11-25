@@ -56,6 +56,7 @@ open class HardenedWebViewClient(
     val snackbarMessages = _snackbarMessages.asSharedFlow()
 
     fun getCurrentUrl(): String? = webView?.url ?: currentUrl
+    fun getLastObservedUrl(): String? = currentUrl
 
     // ADR-0021: one-shot callback invoked once after the next successful page load.
     // Used by MainActivity's process-death recovery to apply saved scroll Y.
@@ -72,6 +73,18 @@ open class HardenedWebViewClient(
         cancelled?.invoke()
     }
     var onNavigationStarted: (() -> Unit)? = null
+    var onRendererGone: ((WebView) -> Unit)? = null
+
+    fun detachWebView(view: WebView) {
+        if (webView !== view) return
+        cancelPendingRecovery()
+        navigationReady = false
+        readyView = null
+        pageLoadCompleteCallback = null
+        pageLoadExpectedUrl = null
+        onRecoveryCancelled = null
+        webView = null
+    }
 
     // ADR-0022 / ADR-0023: callback invoked after each page load for system bar
     // color sampling. The callback receives the WebView for pixel sampling.
@@ -92,6 +105,7 @@ open class HardenedWebViewClient(
         if (this.webView !== webView) {
             cancelPendingRecovery()
             navigationReady = false
+            readyView = null
         }
         this.webView = webView
         // ADR-0024: wire scroll listener for system bar color sampling.
@@ -357,12 +371,11 @@ open class HardenedWebViewClient(
         errorResponse: WebResourceResponse
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
-        if (view === webView && request.isForMainFrame) { mainFrameFailed = true; cancelPendingRecovery() }
+        if (view !== webView || !request.isForMainFrame) return
         Log.w(
             TAG,
             "HTTP error: status=${errorResponse.statusCode} origin=${safeHost(request.url.toString())}"
         )
-        setOnLoadingStateChanged(loading = false, error = "HTTP error: ${errorResponse.statusCode}")
     }
 
     /**
@@ -377,6 +390,7 @@ open class HardenedWebViewClient(
         error: WebResourceError
     ) {
         if (view === webView && request.isForMainFrame) { mainFrameFailed = true; cancelPendingRecovery() }
+        if (view !== webView || !request.isForMainFrame) return
         val code = error.errorCode
         if (isNetworkUnavailableError(code)) {
             Log.w(TAG, "Network-unavailable error: code=$code")
@@ -394,18 +408,14 @@ open class HardenedWebViewClient(
             code == ERROR_TIMEOUT
     }
 
-    /**
-     * F-05: renderer-crash recovery. Return true and reload so the user does not lose the page.
-     * The default implementation returns false which causes Android to terminate the host process.
-     */
     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-        onNavigationStarted?.invoke()
         Log.e(TAG, "Render process gone: didCrash=${detail.didCrash()}")
-        setOnLoadingStateChanged(loading = false, error = "Render process crashed")
-        if (detail.didCrash()) {
-            _snackbarMessages.tryEmit("The page crashed and was reloaded")
+        if (view === webView) setOnLoadingStateChanged(loading = false, error = "Render process stopped")
+        onRendererGone?.invoke(view) ?: run {
+            detachWebView(view)
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
         }
-        reload()
         return true
     }
 

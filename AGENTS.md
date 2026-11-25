@@ -132,7 +132,7 @@ Before writing any code that interacts with Android APIs (WebView, Compose, Grad
 - **Single build script** — Generated projects use `templates/generated-app.gradle.kts` directly, with validated config supplied through Gradle project properties. Modify that script for dependency or build-config changes.
 - **Permission shorthands map to different constants at runtime** — `permissions: [camera]` in config.yaml maps to `android.permission.CAMERA` in the manifest, but `PermissionRequest.RESOURCE_VIDEO_CAPTURE` at runtime in `HardenedWebChromeClient`. They are different constant sets (ADR-0011).
 - **Subresource blocking uses `shouldInterceptRequest`, not `onLoadResource`** — `onLoadResource` was deprecated at API 36. Dangerous schemes are blocked by returning a 403 `WebResourceResponse` from `shouldInterceptRequest` (ADR-0010).
-- **`onRenderProcessGone` must return `true`** — Returning `false` kills the host process. The current implementation returns `true` and calls `view.reload()` to keep the user in-app.
+- **`onRenderProcessGone` must return `true`** — Returning `false` kills the host process. The dead WebView cannot be reused: detach and destroy it, then create a replacement with bounded retry.
 - **PiP manifest attribute is `android:supportsPictureInPicture`, NOT `android:pictureInPictureMode`** — The latter is invalid and would silently break PiP support (ADR-0011).
 - **`android:fullBackupContent="false"` is invalid at AGP 9** — Use `android:dataExtractionRules="@xml/data_extraction_rules"` instead (ADR-0010).
 - **`org.gradle.warning.mode=summary` is intentionally absent** from `gradle.properties` to keep deprecation warnings verbose for CI (ADR-0009).

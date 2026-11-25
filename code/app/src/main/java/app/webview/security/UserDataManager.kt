@@ -2,46 +2,56 @@ package app.webview.security
 
 import android.content.Context
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewDatabase
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 
-open class UserDataManager(private val context: Context) {
+open class UserDataManager(context: Context) {
+    private val context = context.applicationContext
 
-    fun clearAllWebViewData() {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.removeAllCookies(null)
-        cookieManager.flush()
-        WebStorage.getInstance().deleteAllData()
-        context.deleteDatabase("webview.db")
-        context.deleteDatabase("webviewCache.db")
-        context.cacheDir.deleteRecursively()
+    /** False also covers failures and the incomplete legacy provider fallback. */
+    fun clearAllWebViewData(onComplete: (Boolean) -> Unit = {}) {
+        var finished = false
+        fun finish(complete: Boolean) {
+            if (finished) return
+            finished = true
+            onComplete(complete)
+        }
+        try {
+            val cookies = CookieManager.getInstance()
+            cookies.removeAllCookies {
+                try {
+                    cookies.flush()
+                    val storage = WebStorage.getInstance()
+                    val complete = WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
+                    val done = {
+                        try {
+                            GeolocationPermissions.getInstance().clearAll()
+                            WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                            @Suppress("DEPRECATION")
+                            WebViewDatabase.getInstance(context).clearFormData()
+                            finish(complete)
+                        } catch (_: Exception) { finish(false) }
+                    }
+                    if (complete) WebStorageCompat.deleteBrowsingData(storage, done)
+                    else { storage.deleteAllData(); done() }
+                } catch (_: Exception) { finish(false) }
+            }
+        } catch (_: Exception) { finish(false) }
     }
 
-    /**
-     * F-09 per ADR-0016: clear all WebView data for the live WebView. Extends
-     * [clearAllWebViewData] with WebView-specific operations that require the
-     * instance reference (cache flush, history clear). Mirrors the documented
-     * ADR-0001 invariant "Provide an explicit user action to clear this app's
-     * website data."
-     */
-    fun clearAllWebViewData(webView: WebView) {
-        clearAllWebViewData()
+    fun clearAllWebViewData(webView: WebView, onComplete: (Boolean) -> Unit = {}) {
+        webView.stopLoading()
         webView.clearCache(true)
         webView.clearHistory()
+        webView.clearFormData()
+        webView.clearSslPreferences()
+        clearAllWebViewData(onComplete)
     }
 
-    fun clearWebViewDataForOrigin(origin: String) {
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.removeAllCookies(null)
-        cookieManager.flush()
-        WebStorage.getInstance().deleteOrigin(origin)
-    }
-
-    fun getWebViewDataPath(): String {
-        return context.filesDir.parent.orEmpty()
-    }
-
-    fun isDataIsolated(): Boolean {
-        return StorageIsolation.verifyIsolation(context)
-    }
+    fun getWebViewDataPath(): String = context.filesDir.parent.orEmpty()
+    fun isDataIsolated(): Boolean = StorageIsolation.verifyIsolation(context)
 }

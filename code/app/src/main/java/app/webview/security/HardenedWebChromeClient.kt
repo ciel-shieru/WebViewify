@@ -48,9 +48,11 @@ open class HardenedWebChromeClient(
         this.webView = webView
     }
 
-    fun onWebViewDetached(view: WebView? = webView) {
+    fun onWebViewDetached(view: WebView? = webView, rendererGone: Boolean = false) {
         if (view == null || view !== webView) return
-        cancelPending()
+        cancelPending(notify = !rendererGone)
+        inFlight = null
+        hideCustomView(rendererGone)
         webView = null
     }
 
@@ -119,7 +121,7 @@ open class HardenedWebChromeClient(
     private fun beginConsent(origin: String, key: Any, permissions: Array<String>, label: String, finish: (Boolean) -> Unit) {
         val view = webView
         val activity = context as? android.app.Activity
-        if (pending != null || inFlight != null || view == null || activity == null) { finish(false); return }
+        if (pending != null || inFlight != null || launchedPermissions.isNotEmpty() || view == null || activity == null) { finish(false); return }
         val p = Pending(origin, key, view, permissions, finish)
         if (!eligible(p)) { finish(false); return }
         pending = p
@@ -187,7 +189,7 @@ open class HardenedWebChromeClient(
     }
 
     fun onAndroidPermissionsResult(result: Map<String, Boolean>) {
-        val launched = inFlight ?: return
+        val launched = inFlight ?: run { launchedPermissions = emptySet(); return }
         val approved = launchedPermissions.isNotEmpty() && launchedPermissions.all { result[it] == true }
         inFlight = null
         launchedPermissions = emptySet()
@@ -317,48 +319,41 @@ open class HardenedWebChromeClient(
     }
 
     override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-        if (customView != null) {
+        val activity = context as? android.app.Activity
+        val decorView = activity?.window?.decorView as? FrameLayout
+        val attached = webView
+        if (customView != null || decorView == null || attached == null || view.parent != null) {
             callback.onCustomViewHidden()
             return
         }
-
+        val container = FrameLayout(context)
+        container.addView(view, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        decorView.addView(container, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
         customView = view
         customViewCallback = callback
-
-        val activity = context as? android.app.Activity ?: return
-        val decorView = activity.window.decorView as FrameLayout
-
-        videoContainer = FrameLayout(context)
-        videoContainer?.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        )
-        videoContainer?.addView(view, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-        decorView.addView(videoContainer, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
-        decorView.findViewById<android.webkit.WebView>(android.R.id.content)?.visibility = android.view.View.GONE
+        videoContainer = container
+        attached.visibility = View.GONE
     }
 
-    override fun onHideCustomView() {
-        val activity = context as? android.app.Activity ?: return
-        val decorView = activity.window.decorView as FrameLayout
+    override fun onHideCustomView() = hideCustomView(false)
 
-        customViewCallback?.onCustomViewHidden()
+    private fun hideCustomView(rendererGone: Boolean) {
+        val callback = customViewCallback
         customViewCallback = null
-
-        videoContainer?.let { container ->
-            decorView.removeView(container)
-            videoContainer = null
-        }
         customView = null
-
-        decorView.findViewById<android.webkit.WebView>(android.R.id.content)?.visibility = android.view.View.VISIBLE
+        videoContainer?.let { container ->
+            (container.parent as? android.view.ViewGroup)?.removeView(container)
+            container.removeAllViews()
+        }
+        videoContainer = null
+        if (!rendererGone) {
+            webView?.visibility = View.VISIBLE
+            callback?.onCustomViewHidden()
+        }
     }
 
     override fun getVideoLoadingProgressView(): View? {
@@ -366,14 +361,9 @@ open class HardenedWebChromeClient(
     }
 
     fun handleBackButtonFromVideo(): Boolean {
-        if (customView != null) {
-            customViewCallback?.onCustomViewHidden()
-            customView = null
-            customViewCallback = null
-            videoContainer = null
-            return true
-        }
-        return false
+        if (customView == null) return false
+        onHideCustomView()
+        return true
     }
 
     private fun isTrustedOrigin(origin: String): Boolean {

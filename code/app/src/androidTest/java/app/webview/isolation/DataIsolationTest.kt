@@ -121,26 +121,6 @@ class DataIsolationTest {
     }
 
     @Test
-    fun testClearSiteDataExplicitly() {
-        cookieManager.setCookie("https://example.com", "toClear=abc; Path=/")
-        cookieManager.flush()
-
-        SystemClock.sleep(500)
-
-        val before = cookieManager.getCookie("https://example.com/")
-        assertTrue("Cookie should exist before clearing", before.contains("toClear=abc"))
-
-        val userDataManager = UserDataManager(context)
-        userDataManager.clearWebViewDataForOrigin("https://example.com")
-
-        SystemClock.sleep(1000)
-
-        val after = cookieManager.getCookie("https://example.com/")
-        assertEquals("Cookie should be empty after clearing", "",
-            after ?: "")
-    }
-
-    @Test
     fun testClearAllWebViewData() {
         cookieManager.setCookie("https://example.com", "allClear=123; Path=/")
         cookieManager.flush()
@@ -148,9 +128,11 @@ class DataIsolationTest {
         SystemClock.sleep(500)
 
         val userDataManager = UserDataManager(context)
-        userDataManager.clearAllWebViewData()
-
-        SystemClock.sleep(1000)
+        val completed = java.util.concurrent.CountDownLatch(1)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            userDataManager.clearAllWebViewData { completed.countDown() }
+        }
+        assertTrue("Data deletion should complete", completed.await(10, java.util.concurrent.TimeUnit.SECONDS))
 
         val after = cookieManager.getCookie("https://example.com/")
         assertEquals("All cookies should be empty after clearAll", "",
