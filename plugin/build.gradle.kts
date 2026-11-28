@@ -31,6 +31,7 @@ extensions.configure<KotlinJvmProjectExtension> {
     jvmToolchain {
         languageVersion.set(JavaLanguageVersion.of(21))
     }
+    sourceSets.getByName("main").kotlin.srcDir("../code/app/src/main/java/app/webview/origin")
     // -Xannotation-default-target=param-property is default in Kotlin 2.4+
 }
 
@@ -66,6 +67,7 @@ val kotlinxSchemaVersion = "0.5.0"
 dependencies {
     api("org.yaml:snakeyaml:2.4")
     implementation(gradleApi())
+    implementation(libs.guava)
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
 
     // kotlinx-schema: annotation definitions (runtime-retention, read by reflection generator)

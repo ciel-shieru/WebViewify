@@ -66,6 +66,17 @@ class ConfigValidatorTest {
             .any { it.contains("startUrl") })
     }
 
+    @Test
+    fun `wildcard parents must be below a public suffix`() {
+        val suffixWildcard = validConfig(allowedOrigins = listOf("https://example.com", "https://com", "https://*.com"))
+        assertTrue(validateSingle(suffixWildcard).any { it.contains("public suffix") })
+        val subresourceWildcard = validConfig(subresourceOrigins = listOf("https://com", "https://*.com"))
+        assertTrue(validateSingle(subresourceWildcard).any { it.contains("public suffix") })
+        val scoped = validConfig(allowedOrigins = listOf("https://example.com", "https://*.example.com"),
+            startUrl = "https://a.b.example.com/")
+        assertTrue(validateSingle(scoped).none { it.contains("public suffix") || it.contains("startUrl host") })
+    }
+
     @Nested
     @DisplayName("applicationId validation")
     inner class ApplicationIdValidation {

@@ -1,5 +1,6 @@
 [versions]
 agp = "9.3.1"
+guava = "33.4.0-jre"
 kotlin = "2.4.21"
 kotlinx-serialization = "1.9.0"
 compileSdk = "37"
@@ -30,6 +31,7 @@ uiautomator = "2.4.0"
 androidx-benchmark = "1.4.1"
 
 [libraries]
+guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 # AndroidX Core
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidx-core" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "androidx-appcompat" }

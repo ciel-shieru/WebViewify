@@ -1,5 +1,7 @@
 package app.webview.generator.config
 
+import app.webview.origin.HttpsOrigin
+import com.google.common.net.InternetDomainName
 import java.io.File
 import java.net.URL
 
@@ -143,6 +145,9 @@ object ConfigValidator {
                 errors.add("Wildcard origin '$origin' must include a non-wildcard parent host")
                 continue
             }
+            if (!hasRegistrableWildcardParent(origin)) {
+                errors.add("Wildcard origin parent must be below a recognized public suffix")
+            }
             if (originKey(origin.replace("*.", "")) !in allowedHosts) {
                 errors.add("Wildcard origin '$origin' requires its non-wildcard parent '$wildcardDomain' to be in allowedOrigins")
             }
@@ -154,22 +159,9 @@ object ConfigValidator {
     }
 
     private fun validateStartUrlInAllowedOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
-        try {
-            val startUri = java.net.URI(config.site.startUrl)
-            val startHost = startUri.host
-            val startPort = if (startUri.port == -1) 443 else startUri.port
-            val valid = startHost != null && !startHost.substringAfterLast('.').let { it.all(Char::isDigit) || it.matches(Regex("0[xX][0-9a-fA-F]*")) } && startUri.rawUserInfo == null && startUri.rawAuthority?.endsWith(":") != true && startPort in 1..65535 &&
-                config.site.allowedOrigins.any { origin ->
-                    if (!validOrigin(origin)) false else {
-                        val wildcard = isWildcardOrigin(origin)
-                        val parsed = java.net.URI(origin.replace("*.", ""))
-                        val port = if (parsed.port == -1) 443 else parsed.port
-                        port == startPort && if (wildcard) startHost.lowercase().endsWith("." + parsed.host.lowercase())
-                        else startHost.equals(parsed.host, ignoreCase = true)
-                    }
-                }
-            if (!valid) errors.add("startUrl host must be in allowedOrigins")
-        } catch (e: Exception) {
+        val start = HttpsOrigin.parse(config.site.startUrl)
+        if (start == null || config.site.allowedOrigins.none { HttpsOrigin.parse(it, configured = true)?.matches(start) == true }) {
+            errors.add("startUrl host must be in allowedOrigins")
         }
     }
 
@@ -384,24 +376,25 @@ object ConfigValidator {
                 errors.add("Wildcard subresourceOrigin '$origin' must include a non-wildcard parent host")
                 continue
             }
+            if (!hasRegistrableWildcardParent(origin)) {
+                errors.add("Wildcard origin parent must be below a recognized public suffix")
+            }
             if (originKey(origin.replace("*.", "")) !in allowedHosts) {
                 errors.add("Wildcard subresourceOrigin '$origin' requires its non-wildcard parent '$wildcardDomain' to be in subresourceOrigins")
             }
         }
     }
 
-    private fun validOrigin(origin: String): Boolean {
-        if (!HTTPS_ORIGIN_REGEX.matches(origin)) return false
-        return try {
-            val uri = java.net.URI(origin.replace("*.", ""))
-            uri.host != null && !uri.host.substringAfterLast('.').let { it.all(Char::isDigit) || it.matches(Regex("0[xX][0-9a-fA-F]*")) } && uri.rawUserInfo == null && uri.port in -1..65535 && uri.port != 0 &&
-                !origin.endsWith(":") && uri.rawPath.isNullOrEmpty() && uri.rawQuery == null && uri.rawFragment == null
-        } catch (_: Exception) { false }
-    }
+    private fun validOrigin(origin: String): Boolean = HttpsOrigin.parse(origin, configured = true) != null
 
     private fun originKey(origin: String): String {
-        val uri = java.net.URI(origin)
-        return uri.host.lowercase() + ":" + if (uri.port == -1) 443 else uri.port
+        val parsed = HttpsOrigin.parse(origin, configured = true) ?: return ""
+        return "${parsed.host}:${parsed.port}"
+    }
+
+    private fun hasRegistrableWildcardParent(origin: String): Boolean {
+        val host = HttpsOrigin.parse(origin, configured = true)?.host ?: return false
+        return try { InternetDomainName.from(host).isUnderPublicSuffix } catch (_: IllegalArgumentException) { false }
     }
 
     private fun extractHost(origin: String): String {

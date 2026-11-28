@@ -9,6 +9,7 @@ import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigNullableList
 import app.webview.config.getFromAppConfigSet
 import app.webview.runtime.BuildConfig
+import app.webview.origin.HttpsOrigin
 
 internal fun extractHost(url: String): String? {
     var remaining = url
@@ -67,31 +68,9 @@ open class OriginAllowlist internal constructor(context: Context) {
         return matchesOrigin(urlString, allowedOrigins)
     }
 
-    private data class HttpsOrigin(val host: String, val port: Int)
-
-    private fun parseHttpsOrigin(value: String, wildcard: Boolean = false): HttpsOrigin? {
-        return try {
-            val normalized = if (wildcard && value.startsWith("https://*.", ignoreCase = true))
-                value.replaceFirst("*.", "wildcard.") else value
-            val uri = java.net.URI(normalized)
-            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null || uri.host == null ||
-                uri.port !in -1..65535 || uri.port == 0 || uri.rawAuthority?.endsWith(":") == true) return null
-            val host = uri.host.lowercase(java.util.Locale.ROOT)
-            val lastLabel = host.substringAfterLast('.')
-            if (lastLabel.all { it.isDigit() } || lastLabel.matches(Regex("0x[0-9a-f]*"))) return null
-            HttpsOrigin(if (normalized != value) "*." + host.removePrefix("wildcard.") else host,
-                if (uri.port == -1) 443 else uri.port)
-        } catch (_: Exception) { null }
-    }
-
     private fun matchesOrigin(url: String, origins: List<String>): Boolean {
-        val actual = parseHttpsOrigin(url) ?: return false
-        return origins.any { value ->
-            val pattern = parseHttpsOrigin(value, wildcard = true) ?: return@any false
-            actual.port == pattern.port && if (pattern.host.startsWith("*.")) {
-                actual.host.endsWith("." + pattern.host.substring(2))
-            } else actual.host == pattern.host
-        }
+        val actual = HttpsOrigin.parse(url) ?: return false
+        return origins.any { HttpsOrigin.parse(it, configured = true)?.matches(actual) == true }
     }
 
     fun isAllowedForNavigation(urlString: String): Boolean {
@@ -141,6 +120,8 @@ open class OriginAllowlist internal constructor(context: Context) {
             false
         }
     }
+
+    internal fun getSubresourceOrigins(): List<String>? = subresourceOrigins?.toList()
 
     fun getAllowedOrigins(): List<String> = allowedOrigins.toList()
     fun getAllowedSchemes(): Set<String> = allowedSchemes.toSet()

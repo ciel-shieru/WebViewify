@@ -68,6 +68,7 @@ import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
 import app.webview.security.SafeBrowsingHelper
+import app.webview.security.ServiceWorkerPolicy
 import app.webview.security.RecoveryUrlStore
 import app.webview.security.UserDataManager
 import app.webview.ui.SampledBarColors
@@ -231,6 +232,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         originAllowlist = OriginAllowlist.getInstance(this)
+        ServiceWorkerPolicy.install(originAllowlist.getSubresourceOrigins())
         safeBrowsingHelper = SafeBrowsingHelper()
         isPipEnabled = getFromAppConfigBoolean("NATIVE_UI_PIP_ENABLED", false)
         isClearDataAffordanceEnabled = getFromAppConfigBoolean("NATIVE_UI_CLEAR_DATA_AFFORDANCE", false)

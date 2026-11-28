@@ -281,9 +281,9 @@ class OriginAllowlistTest {
         }
 
         @Test
-        fun `full URL pattern with query params matches hostname`() {
+        fun `configured origin with query is rejected`() {
             val allowlist = buildAllowlist(origins = listOf("https://login.example.com?redirect"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
+            assertFalse(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
