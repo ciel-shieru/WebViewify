@@ -92,8 +92,14 @@ if marker['artifact'] != f'objects/{digest}/app.apk' or marker['assetlinks'] != 
     raise SystemExit('Invalid verified artifact marker')
 if hashlib.sha256((base / marker['artifact']).read_bytes()).hexdigest() != digest:
     raise SystemExit('Verified artifact digest mismatch')
-if not (base / marker['assetlinks']).is_file():
+links = base / marker['assetlinks']
+if not links.is_file():
     raise SystemExit('Verified AssetLinks missing')
+if marker.get('checksums') != f'objects/{digest}/SHA256SUMS':
+    raise SystemExit('Verified checksums missing')
+expected = f"{digest}  app.apk\n{hashlib.sha256(links.read_bytes()).hexdigest()}  assetlinks.json\n"
+if (base / marker['checksums']).read_text(encoding='ascii') != expected:
+    raise SystemExit('Verified checksums do not match artifacts')
 PYMARKER
     fi
     sha256sum "${apks[0]}" | cut -d ' ' -f 1 > "$fixture_dir/artifact.sha256"

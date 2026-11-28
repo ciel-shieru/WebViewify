@@ -512,23 +512,29 @@ class WebViewifyPlugin : Plugin<Project> {
             ZipFile(apk).use { zip ->
                 val dex = zip.entries().asSequence().filter { it.name.matches(Regex("classes[0-9]*\\.dex")) }.toList()
                 if (dex.isEmpty()) return false
-                dex.any { entry ->
+                var foundAppConfig = false
+                for (entry in dex) {
                     if (entry.size !in 1..536_870_912L) return false
                     val temp = java.nio.file.Files.createTempFile("webviewify-dex-", ".dex").toFile()
                     try {
                         zip.getInputStream(entry).use { input ->
                             java.nio.file.Files.newOutputStream(temp.toPath(), java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING).use { input.copyTo(it) }
                         }
-                        val p = ProcessBuilder(dexdump.absolutePath, "-f", temp.absolutePath).redirectErrorStream(true).start()
-                        val text = p.inputStream.bufferedReader(Charsets.ISO_8859_1).readText()
-                        if (p.waitFor() != 0) return false
-                        val start = text.indexOf("Class descriptor  : 'Lapp/webview/config/AppConfig;'")
-                        if (start < 0) false else {
-                            val end = text.indexOf("\nClass #", start).let { if (it < 0) text.length else it }
-                            text.substring(start, end).contains("name          : 'PASSKEYS_ENABLED'")
+                        val p = ProcessBuilder(dexdump.absolutePath, "-d", temp.absolutePath).redirectErrorStream(true).start()
+                        var inAppConfig = false
+                        var forbiddenCall = false
+                        p.inputStream.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
+                            lines.forEach { line ->
+                                if (line.startsWith("Class #")) inAppConfig = false
+                                if (line.trim() == "Class descriptor  : 'Lapp/webview/config/AppConfig;'") inAppConfig = true
+                                if (inAppConfig && line.trim() == "name          : 'PASSKEYS_ENABLED'") foundAppConfig = true
+                                if (DexBridgePolicy.isForbiddenInvocation(line)) forbiddenCall = true
+                            }
                         }
+                        if (p.waitFor() != 0 || forbiddenCall) return false
                     } finally { temp.delete() }
                 }
+                foundAppConfig
             }
         } catch (_: Exception) { false }
     }

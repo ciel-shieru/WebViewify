@@ -32,8 +32,13 @@ class VerifiedReleaseStoreTest(unittest.TestCase):
             self.assertEqual(0, run("publish", "fixture", apk, links).returncode)
             base = build / "verified-release"
             marker = base / "current.json"
-            artifact = base / json.loads(marker.read_text())["artifact"]
+            manifest = json.loads(marker.read_text())
+            artifact = base / manifest["artifact"]
             self.assertTrue(artifact.is_file())
+            self.assertEqual(
+                f"{receipt['apkSha256']}  app.apk\n{receipt['assetlinksSha256']}  assetlinks.json\n",
+                (base / manifest["checksums"]).read_text(encoding="ascii"),
+            )
             self.assertEqual(0, run("invalidate", "fixture").returncode)
             self.assertFalse(marker.exists())
             self.assertTrue(artifact.is_file())
@@ -41,6 +46,37 @@ class VerifiedReleaseStoreTest(unittest.TestCase):
             self.assertNotEqual(0, run("publish", "fixture", apk, links).returncode)
             self.assertFalse(marker.exists())
 
+
+    def test_matching_legacy_object_gets_checksums_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root / "generated/fixture/build"
+            apk = build / "outputs/apk/release/app.apk"
+            links = build / "assetlinks/release/assetlinks.json"
+            apk.parent.mkdir(parents=True)
+            links.parent.mkdir(parents=True)
+            apk.write_bytes(b"fixture apk")
+            links.write_bytes(b"fixture links")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            links_digest = hashlib.sha256(links.read_bytes()).hexdigest()
+            (links.parent / "verified-artifact.json").write_text(json.dumps({
+                "apk": apk.name, "apkSha256": digest, "assetlinksSha256": links_digest,
+            }))
+            target = build / "verified-release/objects" / digest
+            target.mkdir(parents=True)
+            (target / "app.apk").write_bytes(apk.read_bytes())
+            (target / "assetlinks.json").write_bytes(links.read_bytes())
+            def publish():
+                return subprocess.run([str(STORE), "publish", "fixture", str(apk), str(links)], cwd=root, capture_output=True)
+            self.assertEqual(0, publish().returncode)
+            self.assertEqual(f"{digest}  app.apk\n{links_digest}  assetlinks.json\n", (target / "SHA256SUMS").read_text())
+            (target / "SHA256SUMS").write_text("conflict")
+            self.assertNotEqual(0, publish().returncode)
+            self.assertEqual("conflict", (target / "SHA256SUMS").read_text())
+            (target / "SHA256SUMS").unlink()
+            (target / "SHA256SUMS").symlink_to(target / "assetlinks.json")
+            self.assertNotEqual(0, publish().returncode)
+            self.assertEqual(b"fixture links", (target / "assetlinks.json").read_bytes())
 
     def test_assetlinks_changed_during_copy_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

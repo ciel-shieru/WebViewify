@@ -51,19 +51,42 @@ elif mode == "publish":
         if (hashlib.sha256((staging / "app.apk").read_bytes()).hexdigest() != receipt["apkSha256"] or
             hashlib.sha256((staging / "assetlinks.json").read_bytes()).hexdigest() != receipt["assetlinksSha256"]):
             raise SystemExit("Artifact or AssetLinks changed during staging")
+        checksums = (f"{receipt['apkSha256']}  app.apk\n"
+                     f"{receipt['assetlinksSha256']}  assetlinks.json\n")
+        (staging / "SHA256SUMS").write_text(checksums, encoding="ascii")
         if target.exists():
             existing_apk, existing_links = target / "app.apk", target / "assetlinks.json"
             if (not target.is_dir() or existing_apk.is_symlink() or existing_links.is_symlink() or
                 not existing_apk.is_file() or not existing_links.is_file() or
                 hashlib.sha256(existing_apk.read_bytes()).hexdigest() != digest or
+                hashlib.sha256(existing_links.read_bytes()).hexdigest() != receipt["assetlinksSha256"] or
                 existing_links.read_bytes() != (staging / "assetlinks.json").read_bytes()):
                 raise SystemExit("Existing verified object does not match")
+            checksum_file = target / "SHA256SUMS"
+            if checksum_file.is_symlink():
+                raise SystemExit("Invalid existing checksum manifest")
+            if not checksum_file.exists():
+                # Older verified objects predate checksum manifests. Link a fully
+                # written file without replacing any concurrently created entry.
+                fd, pending = tempfile.mkstemp(prefix=".checksums-", dir=target)
+                try:
+                    with os.fdopen(fd, "w", encoding="ascii") as out:
+                        out.write(checksums)
+                    try:
+                        os.link(pending, checksum_file)
+                    except FileExistsError:
+                        pass
+                finally:
+                    os.unlink(pending)
+            if (checksum_file.is_symlink() or not checksum_file.is_file() or
+                checksum_file.read_text(encoding="ascii") != checksums):
+                raise SystemExit("Existing checksum manifest does not match")
         else:
             os.rename(staging, target)
         fd, temp = tempfile.mkstemp(prefix=".current-", dir=base)
         try:
             with os.fdopen(fd, "w") as out:
-                json.dump({"sha256": digest, "artifact": f"objects/{digest}/app.apk", "assetlinks": f"objects/{digest}/assetlinks.json"}, out)
+                json.dump({"sha256": digest, "artifact": f"objects/{digest}/app.apk", "assetlinks": f"objects/{digest}/assetlinks.json", "checksums": f"objects/{digest}/SHA256SUMS"}, out)
                 out.write("\n")
             os.replace(temp, marker)
         finally:
