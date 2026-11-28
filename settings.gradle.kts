@@ -23,3 +23,8 @@ rootProject.name = "WebViewify"
 
 include(":code:app")
 include(":baselineprofile")
+
+gradle.beforeProject {
+    dependencyLocking { lockAllConfigurations() }
+    buildscript.configurations.configureEach { resolutionStrategy.activateDependencyLocking() }
+}

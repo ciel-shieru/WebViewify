@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
+// Repositories provided by settings.gradle.kts (FAIL_ON_PROJECT_REPOS)
 
 val appId = extra["webviewify.appId"] as String
 val appVersionCode = extra["webviewify.versionCode"] as Int

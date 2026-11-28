@@ -48,6 +48,22 @@ class WebViewifySettingsPlugin : Plugin<Settings> {
         for ((slug, config) in configs) {
             val dir = File(generated, slug)
             check(dir.mkdirs() || dir.isDirectory) { "Cannot create generated project: $slug" }
+            // Each project needs its own lockfiles. Stage and atomically replace
+            // them from the checked-in anonymous framework baselines.
+            listOf(
+                "gradle/generated-build-baseline.lockfile" to "gradle.lockfile",
+                "gradle/generated-buildscript-baseline.lockfile" to "buildscript-gradle.lockfile",
+            ).forEach { (source, destination) ->
+                val target = File(dir, destination).toPath()
+                require(!Files.isSymbolicLink(target)) { "Generated lockfile must not be a symbolic link" }
+                val staged = Files.createTempFile(dir.toPath(), ".webviewify-lock-", ".tmp")
+                try {
+                    Files.copy(File(root, source).toPath(), staged, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    Files.move(staged, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                } finally {
+                    Files.deleteIfExists(staged)
+                }
+            }
             settings.include(":generated:$slug")
             settings.project(":generated:$slug").apply {
                 projectDir = dir
