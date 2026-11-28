@@ -147,15 +147,7 @@ open class HardenedWebChromeClient(
             timeoutTask = timeout
             handler.postDelayed(timeout, 60_000)
             prompt.show()
-            for (which in listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE)) {
-                prompt.getButton(which).apply {
-                    filterTouchesWhenObscured = true
-                    setOnTouchListener { _, event ->
-                        event.flags and (android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED or
-                            android.view.MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
-                    }
-                }
-            }
+            guardConfirmationTouches(prompt)
         } catch (_: Exception) { cancelPending() }
     }
 

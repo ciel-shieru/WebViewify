@@ -62,8 +62,6 @@ import app.webview.cookie.CookiePolicy
 import app.webview.config.getFromAppConfigBoolean
 import app.webview.config.getFromAppConfigBooleanNullable
 import app.webview.config.getFromAppConfigInt
-import app.webview.passkeys.PasskeyManager
-import app.webview.push.PushNotificationManager
 import app.webview.security.HardenedWebChromeClient
 import app.webview.security.HardenedWebViewClient
 import app.webview.security.OriginAllowlist
@@ -103,7 +101,7 @@ class MainActivity : ComponentActivity() {
 
     private fun releaseWebView(view: android.webkit.WebView, rendererGone: Boolean = false) {
         if (!destroyedWebViews.add(view)) return
-        if (managerWebView === view) { managerWebView = null; passkeyManager = null; pushManager = null }
+        if (managerWebView === view) { managerWebView = null }
         WebViewHardening.cancelPendingDownload(view)
         webChromeClient.onWebViewDetached(view, rendererGone)
         webViewClient?.detachWebView(view)
@@ -146,8 +144,6 @@ class MainActivity : ComponentActivity() {
     // idempotency guard in wireOptInManagers can re-wire a fresh instance if
     // a renderer-rebuild path ever recreates the WebView.
     private var managerWebView: android.webkit.WebView? = null
-    private var passkeyManager: PasskeyManager? = null
-    private var pushManager: PushNotificationManager? = null
     private var userDataManager: UserDataManager? = null
     private var isClearDataAffordanceEnabled = false
 
@@ -170,21 +166,6 @@ class MainActivity : ComponentActivity() {
     // SystemBarSolidOverlay. MutableState so Compose observes recomposition.
     private val sampledColorsState = mutableStateOf<SampledBarColors?>(null)
     private var isSystemBarGradientEnabled = false
-
-    // F-17 per ADR-0017: the ActivityResultLauncher for POST_NOTIFICATIONS is
-    // registered here and handed to PushNotificationManager at construction
-    // time. The result is routed back to the manager's onRequestPermissionsResult
-    // for the currently-pending origin.
-    private var pendingPushOrigin: String? = null
-    private val pushPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val origin = pendingPushOrigin
-        pendingPushOrigin = null
-        if (origin != null) {
-            pushManager?.onRequestPermissionsResult(origin, granted)
-        }
-    }
 
     private val webPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -405,7 +386,10 @@ class MainActivity : ComponentActivity() {
             if (showClearDataDialog && userDataMgr != null && target != null) {
                 AlertDialog(
                     onDismissRequest = { showClearDataDialog = false },
-                    title = { Text(stringResource(R.string.clear_site_data_confirm_title)) },
+                    title = {
+                        GuardClearDataDialogTouches()
+                        Text(stringResource(R.string.clear_site_data_confirm_title))
+                    },
                     text = { Text(stringResource(R.string.clear_site_data_confirm_message)) },
                     confirmButton = {
                         TextButton(onClick = {
@@ -549,18 +533,14 @@ class MainActivity : ComponentActivity() {
         val state = OptInManagerWireUp.wireUp(
             context = this,
             webView = webView,
-            pushPermissionLauncher = pushPermissionLauncher,
         )
-        passkeyManager = state.passkeyManager
-        if (state.pushManager != null) pushManager = state.pushManager
         if (state.userDataManager != null) userDataManager = state.userDataManager
 
         // F-03 (already fixed per ADR-0011): the passkey manager's
         // initialize() returns Result.success(Unit) early when the
         // PASSKEYS_ENABLED config flag is false, so this never enables
         // WebView WebAuthn for an opt-out app.
-        lifecycleScope.launch { passkeyManager?.initialize() }
-        lifecycleScope.launch { pushManager?.initialize() }
+        lifecycleScope.launch { if (managerWebView === webView) state.passkeyManager.initialize() }
     }
 
     override fun onResume() {
@@ -967,5 +947,20 @@ fun OfflineScreen(
                 Text(stringResource(R.string.offline_retry))
             }
         }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun GuardClearDataDialogTouches() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(view) {
+        var parent = view.parent
+        var provider = view as? androidx.compose.ui.window.DialogWindowProvider
+        while (parent != null && provider == null) {
+            provider = parent as? androidx.compose.ui.window.DialogWindowProvider
+            parent = parent.parent
+        }
+        val restore = provider?.window?.let { app.webview.security.installConfirmationTouchGuard(it) }
+        onDispose { restore?.invoke() }
     }
 }

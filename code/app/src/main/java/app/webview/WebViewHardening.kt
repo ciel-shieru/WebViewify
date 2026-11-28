@@ -98,6 +98,7 @@ object WebViewHardening {
             downloadDialogs[webView] = dialog
             dialog.setOnDismissListener { if (downloadDialogs[webView] === dialog) downloadDialogs.remove(webView) }
             dialog.show()
+            app.webview.security.guardConfirmationTouches(dialog)
         }
     }
 

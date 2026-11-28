@@ -163,9 +163,9 @@ class DataIsolationTest {
     }
 
     @Test
-    fun testStorageIsolationVerified() {
+    fun testCurrentPackageStorageDiagnostic() {
         val isIsolated = StorageIsolation.verifyIsolation(context)
-        assertTrue("Storage isolation must pass", isIsolated)
+        assertTrue("Current package UID and private directory must match; this does not compare installed apps", isIsolated)
     }
 
     @Test

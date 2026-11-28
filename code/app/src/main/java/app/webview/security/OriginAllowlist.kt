@@ -106,7 +106,7 @@ open class OriginAllowlist internal constructor(context: Context) {
         val targetScheme = if (scheme == "sms") "smsto" else scheme
         val intent = android.content.Intent(action, Uri.fromParts(targetScheme, recipient, null))
         return try {
-            android.app.AlertDialog.Builder(activity)
+            val dialog = android.app.AlertDialog.Builder(activity)
                 .setMessage("Open another app to handle this request?")
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -114,6 +114,7 @@ open class OriginAllowlist internal constructor(context: Context) {
                     catch (_: Exception) { Log.w(TAG, "External action unavailable") }
                 }
                 .show()
+            guardConfirmationTouches(dialog)
             true
         } catch (_: Exception) {
             Log.w(TAG, "External action unavailable")
