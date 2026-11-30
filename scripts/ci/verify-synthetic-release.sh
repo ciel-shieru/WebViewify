@@ -95,9 +95,21 @@ if hashlib.sha256((base / marker['artifact']).read_bytes()).hexdigest() != diges
 links = base / marker['assetlinks']
 if not links.is_file():
     raise SystemExit('Verified AssetLinks missing')
-if marker.get('checksums') != f'objects/{digest}/SHA256SUMS':
-    raise SystemExit('Verified checksums missing')
-expected = f"{digest}  app.apk\n{hashlib.sha256(links.read_bytes()).hexdigest()}  assetlinks.json\n"
+if marker.get('checksums') != f'objects/{digest}/SHA256SUMS' or marker.get('sbom') != f'objects/{digest}/sbom.cdx.json':
+    raise SystemExit('Verified checksums or SBOM missing')
+sbom_bytes = (base / marker['sbom']).read_bytes()
+sbom = json.loads(sbom_bytes)
+if sbom.get('bomFormat') != 'CycloneDX' or sbom.get('specVersion') != '1.6':
+    raise SystemExit('Unexpected SBOM format')
+root = sbom['metadata']['component']['bom-ref']
+if root != f'apk-sha256:{digest}':
+    raise SystemExit('SBOM APK digest mismatch')
+refs = {item['bom-ref'] for item in sbom['components']} | {root}
+if not sbom['components'] or any(item['ref'] not in refs or any(dep not in refs for dep in item['dependsOn']) for item in sbom['dependencies']):
+    raise SystemExit('Invalid SBOM dependency graph')
+if b'app.webview.fixture' in sbom_bytes or b'example.com' in sbom_bytes:
+    raise SystemExit('Synthetic app details leaked into SBOM')
+expected = f"{digest}  app.apk\n{hashlib.sha256(links.read_bytes()).hexdigest()}  assetlinks.json\n{hashlib.sha256(sbom_bytes).hexdigest()}  sbom.cdx.json\n"
 if (base / marker['checksums']).read_text(encoding='ascii') != expected:
     raise SystemExit('Verified checksums do not match artifacts')
 PYMARKER

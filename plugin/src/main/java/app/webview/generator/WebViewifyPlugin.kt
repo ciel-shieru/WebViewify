@@ -317,6 +317,10 @@ class WebViewifyPlugin : Plugin<Project> {
         }
         val dependsOnTask = if (release) "assembleRelease" else "assembleDebug"
         val outputSubdir = if (release) "release" else "debug"
+        val generatedProject = project.project(":generated:$slug")
+        val graphTask = if (release) generatedProject.tasks.register("generateReleaseRuntimeGraph", ReleaseRuntimeGraphTask::class.java) { graph ->
+            graph.graphFile.set(generatedProject.layout.buildDirectory.file("webviewify/release-runtime-graph.json"))
+        } else null
 
         val cleanOutput = project.tasks.register("prepare$taskName", DefaultTask::class.java) { task ->
             task.doLast {
@@ -324,7 +328,8 @@ class WebViewifyPlugin : Plugin<Project> {
                 val marker = File(generatedDir, "verified-release/current.json")
                 val links = File(generatedDir, "assetlinks/$outputSubdir/assetlinks.json")
                 val receipt = File(generatedDir, "assetlinks/$outputSubdir/verified-artifact.json")
-                val targets = if (release) listOf(marker, links, receipt) else listOf(links, receipt)
+                val sbom = File(generatedDir, "assetlinks/$outputSubdir/sbom.cdx.json")
+                val targets = if (release) listOf(marker, links, receipt, sbom) else listOf(links, receipt)
                 for (target in targets) {
                     var path: File? = target
                     while (path != null && path != project.rootDir) {
@@ -335,6 +340,7 @@ class WebViewifyPlugin : Plugin<Project> {
                 }
             }
         }
+        graphTask?.configure { it.mustRunAfter(cleanOutput) }
         project.tasks.register(taskName, DefaultTask::class.java) { task ->
             task.dependsOn(cleanOutput, ":generated:$slug:$dependsOnTask")
             task.description = if (release) {
@@ -344,7 +350,7 @@ class WebViewifyPlugin : Plugin<Project> {
             }
             task.group = "webviewify"
             task.dependsOn(":generateWebViewApps")
-            if (release) task.dependsOn(":verifyConnectionContainment")
+            if (release) task.dependsOn(":verifyConnectionContainment", graphTask!!)
 
             task.doLast {
                 val generatedDir = File(project.rootProject.rootDir, "generated/$slug")
@@ -392,8 +398,13 @@ class WebViewifyPlugin : Plugin<Project> {
                     if (release) {
                         fun digest(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        val apkSha256 = digest(verifiedApk.readBytes())
+                        val graphPath = graphTask!!.get().graphFile.get().asFile.toPath()
+                        val graphBytes = ReleaseGraphFile.read(project.rootDir.toPath(), graphPath)
+                        val sbomBytes = ReleaseSbom.bind(graphBytes, apkSha256)
+                        File(outDir, "sbom.cdx.json").writeBytes(sbomBytes)
                         val receipt = File(outDir, "verified-artifact.json")
-                        receipt.writeText(groovy.json.JsonOutput.toJson(mapOf("apk" to apk.name, "apkSha256" to digest(verifiedApk.readBytes()), "assetlinksSha256" to digest(assetLinksBytes))))
+                        receipt.writeText(groovy.json.JsonOutput.toJson(mapOf("apk" to apk.name, "apkSha256" to apkSha256, "assetlinksSha256" to digest(assetLinksBytes), "sbomSha256" to digest(sbomBytes))))
                     }
                 } finally {
                     if (release) verifiedApk.delete()
