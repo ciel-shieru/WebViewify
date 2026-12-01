@@ -20,10 +20,26 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Ensure fresh SDK directory
+        run: test ! -e "$RUNNER_TEMP/webviewify-android-sdk" && test ! -L "$RUNNER_TEMP/webviewify-android-sdk"
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        env:
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/webviewify-android-sdk
         with:
           cmdline-tools-version: '12266719'
+          accept-android-sdk-licenses: 'false'
+          packages: ''
+
+      - name: Verify and install Android SDK
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 scripts/ci/verify-android-cli.py
+          set +o pipefail
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" --licenses
+          set -o pipefail
+          "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
 
       - name: Create synthetic inventory
         run: scripts/ci/create-synthetic-config.sh
@@ -34,7 +50,7 @@ jobs:
           api-level: '37.0'
           arch: x86_64
           target: google_apis
-          ram-size: 2048M
+          ram-size: 4096M
           heap-size: 512M
           script: |
             bash scripts/ci/test-e2e.sh
