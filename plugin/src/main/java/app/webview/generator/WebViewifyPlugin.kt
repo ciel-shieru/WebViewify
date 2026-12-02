@@ -457,7 +457,58 @@ class WebViewifyPlugin : Plugin<Project> {
         }
     }
 
-    private data class ManifestNode(val name: String, val indent: Int, val attrs: MutableMap<String, String> = mutableMapOf(), val children: MutableList<ManifestNode> = mutableListOf())
+    private data class ManifestNode(val name: String, val indent: Int, val attrs: MutableMap<String, String> = mutableMapOf(), val children: MutableList<ManifestNode> = mutableListOf(), val rawAttrs: MutableMap<String, String> = mutableMapOf())
+
+    private fun parseReleaseManifest(xml: String): ManifestNode {
+        val root = ManifestNode("root", -1)
+        val stack = mutableListOf(root)
+        val element = Regex("""^(\s*)E: ([^ ]+).*""")
+        val namespace = Regex("""^(\s*)N: .*""")
+        // Resource IDs identify framework attributes even when aapt prints an alternate prefix.
+        val androidAttributes = mapOf(
+            "0x01010003" to "name", "0x01010009" to "protectionLevel", "0x0101000b" to "sharedUserId",
+            "0x01010010" to "exported", "0x01010011" to "process", "0x01010280" to "allowBackup",
+            "0x010103a9" to "isolatedProcess", "0x010104ec" to "usesCleartextTraffic"
+        )
+        val attribute = Regex("""^\s*A: [^ (]+\((0x[0-9a-fA-F]{8})\)=(.*)$""")
+        for (line in xml.lineSequence()) {
+            val e = element.matchEntire(line)
+            val namespaceDeclaration = namespace.matchEntire(line)
+            if (e != null || namespaceDeclaration != null) {
+                val indent = (e ?: namespaceDeclaration!!).groupValues[1].length
+                while (stack.last().indent >= indent) stack.removeAt(stack.lastIndex)
+                if (e != null) {
+                    val node = ManifestNode(e.groupValues[2].substringAfterLast(':'), indent)
+                    stack.last().children.add(node); stack.add(node)
+                }
+            } else {
+                val a = attribute.matchEntire(line) ?: continue
+                val name = androidAttributes[a.groupValues[1].lowercase()] ?: continue
+                val raw = a.groupValues[2]
+                val value = Regex("""^"([^"]*)"""").find(raw)?.groupValues?.get(1) ?: raw
+                stack.last().attrs[name] = value
+                stack.last().rawAttrs[name] = raw
+            }
+        }
+        return root
+    }
+
+    internal fun hasSafeReleaseProcessDeclarations(xml: String, applicationId: String): Boolean =
+        hasSafeReleaseProcessDeclarations(parseReleaseManifest(xml), applicationId)
+
+    private fun hasSafeReleaseProcessDeclarations(root: ManifestNode, applicationId: String): Boolean {
+        val manifest = root.children.singleOrNull { it.name == "manifest" } ?: return false
+        val app = manifest.children.singleOrNull { it.name == "application" } ?: return false
+        if ("sharedUserId" in manifest.attrs) return false
+        val components = app.children.filter { it.name in setOf("activity", "activity-alias", "service", "receiver", "provider") }
+        return (listOf(app) + components).all { node ->
+            val process = node.rawAttrs["process"]
+            val isolated = node.rawAttrs["isolatedProcess"]
+            (process == null || process == "\"$applicationId\"" ||
+                process == "\"$applicationId\" (Raw: \"$applicationId\")") &&
+                (isolated == null || isolated == "(type 0x12)0x0")
+        }
+    }
 
     private fun verifyReleaseArtifact(apk: File, config: WebViewAppConfig): Boolean {
         val home = System.getenv("ANDROID_HOME") ?: return false
@@ -474,23 +525,8 @@ class WebViewifyPlugin : Plugin<Project> {
         if (badge("name") != config.app.applicationId || badge("versionCode") != config.app.versionCode.toString() ||
             badge("versionName") != config.app.versionName || badging.lineSequence().any { it.startsWith("application-debuggable") }) return false
         val xml = run("dump", "xmltree", apk.absolutePath, "AndroidManifest.xml") ?: return false
-        val root = ManifestNode("root", -1)
-        val stack = mutableListOf(root)
-        val element = Regex("""^(\s*)E: ([^ ]+).*""")
-        val attribute = Regex("""^\s*A: android:([^ (]+).*?=(.*)$""")
-        for (line in xml.lineSequence()) {
-            val e = element.matchEntire(line)
-            if (e != null) {
-                val node = ManifestNode(e.groupValues[2], e.groupValues[1].length)
-                while (stack.last().indent >= node.indent) stack.removeAt(stack.lastIndex)
-                stack.last().children.add(node); stack.add(node)
-            } else {
-                val a = attribute.matchEntire(line) ?: continue
-                val raw = a.groupValues[2]
-                val value = Regex("""^"([^"]*)"""").find(raw)?.groupValues?.get(1) ?: raw
-                stack.last().attrs[a.groupValues[1]] = value
-            }
-        }
+        val root = parseReleaseManifest(xml)
+        if (!hasSafeReleaseProcessDeclarations(root, config.app.applicationId)) return false
         val manifest = root.children.singleOrNull { it.name == "manifest" } ?: return false
         val app = manifest.children.singleOrNull { it.name == "application" } ?: return false
         if (!app.attrs.getOrDefault("allowBackup", "").endsWith("0x0") ||
