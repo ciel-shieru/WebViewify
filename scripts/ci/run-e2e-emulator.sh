@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Own one cold-booted emulator for the isolation and instrumentation checks.
+set -euo pipefail
+: "${ANDROID_HOME:?Android SDK is required}"
+: "${RUNNER_TEMP:?Runner temporary directory is required}"
+sdkmanager="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+avdmanager="$ANDROID_HOME/cmdline-tools/16.0/bin/avdmanager"
+emulator="$ANDROID_HOME/emulator/emulator"
+adb="$ANDROID_HOME/platform-tools/adb"
+export EMULATOR_PORT=5554
+export ANDROID_SERIAL="emulator-$EMULATOR_PORT"
+workdir=$(mktemp -d "$RUNNER_TEMP/webviewify-avd.XXXXXXXX")
+export ANDROID_AVD_HOME="$workdir/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+pid=''
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [[ -n $pid ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        for ((i = 0; i < 5; i++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null || true
+            for ((i = 0; i < 5; i++)); do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 1
+            done
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" 2>/dev/null || true
+        else
+            echo 'Emulator process did not exit after SIGKILL.' >&2
+        fi
+    fi
+    if (( status != 0 )) && [[ -f $workdir/emulator.log ]]; then
+        echo 'Emulator log:' >&2
+        cat "$workdir/emulator.log" >&2
+    fi
+    rm -rf "$workdir"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+"$sdkmanager" 'emulator' 'system-images;android-37.0;google_apis;x86_64'
+# Gradle's connected tests discover devices independently of ANDROID_SERIAL.
+timeout -k 2 10 "$adb" start-server
+inventory=$(timeout -k 2 10 "$adb" devices)
+if [[ -n $(awk 'NR > 1 && NF {print}' <<< "$inventory") ]]; then
+    echo 'Expected no existing adb devices before starting the managed emulator.' >&2
+    exit 1
+fi
+printf 'no\n' | "$avdmanager" create avd --name webviewify-ci --package 'system-images;android-37.0;google_apis;x86_64' --abi google_apis/x86_64
+cat >> "$ANDROID_AVD_HOME/webviewify-ci.avd/config.ini" <<'CONFIG'
+hw.ramSize=4096
+vm.heapSize=512
+CONFIG
+"$emulator" -avd webviewify-ci -port "$EMULATOR_PORT" -accel on -no-window -no-audio -no-snapshot -no-boot-anim >"$workdir/emulator.log" 2>&1 &
+pid=$!
+deadline=$((SECONDS + 600))
+ready=false
+while (( SECONDS < deadline )); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo 'Emulator exited before readiness.' >&2
+        wait "$pid" || true
+        exit 1
+    fi
+    if [[ $(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] &&
+       timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path android >/dev/null 2>&1 &&
+       timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell input keyevent 82 >/dev/null 2>&1; then
+        ready=true
+        break
+    fi
+    sleep 5
+done
+if [[ $ready != true ]]; then
+    echo 'Emulator did not become ready within 600 seconds.' >&2
+    exit 1
+fi
+inventory=$(timeout -k 2 10 "$adb" devices)
+if [[ $(awk 'NR > 1 && NF {print $1}' <<< "$inventory") != "$ANDROID_SERIAL" ]]; then
+    echo 'Expected only the managed emulator before running tests.' >&2
+    exit 1
+fi
+bash scripts/ci/verify-synthetic-isolation.sh
+bash scripts/ci/test-e2e.sh

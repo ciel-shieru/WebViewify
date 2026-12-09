@@ -51,14 +51,5 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
 
       - name: Create and coldboot AVD
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: '37.0'
-          arch: x86_64
-          target: google_apis
-          disable-linux-hw-accel: 'false'
-          ram-size: 4096M
-          heap-size: 512M
-          script: |
-            bash scripts/ci/verify-synthetic-isolation.sh
-            bash scripts/ci/test-e2e.sh
+        timeout-minutes: 45
+        run: bash scripts/ci/run-e2e-emulator.sh
