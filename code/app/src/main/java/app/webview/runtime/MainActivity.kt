@@ -1,9 +1,11 @@
 package app.webview.runtime
 
+import android.Manifest
 import android.os.Build
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkRequest
@@ -280,13 +282,11 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, backCallback)
 
-        // F-22 per ADR-0018, ADR-0028: start the connectivity monitor only
-        // when the offline screen is enabled. The generated manifest auto-derives
-        // ACCESS_NETWORK_STATE from nativeUi.offlineScreen, so the permission is
-        // present whenever isOfflineScreenEnabled is true. This guard ensures we
-        // never call ConnectivityManager.registerDefaultNetworkCallback() when
-        // the manifest lacks the permission (which would throw SecurityException).
-        if (isOfflineScreenEnabled) {
+        // Generated apps derive this permission from the offline-screen setting,
+        // but the runtime template and test manifests may omit it.
+        if (isOfflineScreenEnabled &&
+            checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) == PackageManager.PERMISSION_GRANTED
+        ) {
             connectivityMonitor = NetworkConnectivityMonitor(
                 connectivityManager = getSystemService(ConnectivityManager::class.java),
                 onConnectivityChanged = { online ->
