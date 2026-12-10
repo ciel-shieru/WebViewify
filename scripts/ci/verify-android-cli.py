@@ -6,13 +6,21 @@ from pathlib import Path
 import stat
 import sys
 
-EXPECTED_FILES = 107
-EXPECTED_TREE_SHA256 = "b2793ca97e1723b8b718068d07c8ce6d24a4b4cebe85e5f2015fe2e1db49f9a0"
+EXPECTED_TREES = {
+    "16.0": (107, "b2793ca97e1723b8b718068d07c8ce6d24a4b4cebe85e5f2015fe2e1db49f9a0"),
+    "22.0": (141, "87da851399ece74023eb859a30ad3b73382b2427c62702478d1b7b0e13b46367"),
+}
 
 
 def main() -> None:
+    if len(sys.argv) > 2:
+        raise ValueError("Expected at most one command-line tools revision")
+    revision = sys.argv[1] if len(sys.argv) == 2 else "16.0"
+    if revision not in EXPECTED_TREES:
+        raise ValueError("Unsupported Android command-line tools revision")
+    expected_files, expected_tree_sha256 = EXPECTED_TREES[revision]
     sdk_root = Path(os.environ["ANDROID_SDK_ROOT"])
-    root = sdk_root / "cmdline-tools" / "16.0"
+    root = sdk_root / "cmdline-tools" / revision
     for part in (sdk_root, sdk_root / "cmdline-tools", root):
         if part.is_symlink() or not part.is_dir():
             raise ValueError("Android SDK tools path must contain only directories")
@@ -44,7 +52,7 @@ def main() -> None:
     if directories != expected_directories:
         raise ValueError("Unexpected empty Android SDK tools directory")
     listing = ''.join(f"{digest}  {name}\n" for name, digest in sorted(files))
-    if len(files) != EXPECTED_FILES or hashlib.sha256(listing.encode('utf-8')).hexdigest() != EXPECTED_TREE_SHA256:
+    if len(files) != expected_files or hashlib.sha256(listing.encode('utf-8')).hexdigest() != expected_tree_sha256:
         raise ValueError("Android SDK command-line tools integrity check failed")
     print("Android SDK command-line tools integrity check passed")
 

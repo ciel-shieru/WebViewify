@@ -43,22 +43,22 @@ jobs:
         run: test ! -e "$RUNNER_TEMP/webviewify-android-sdk" && test ! -L "$RUNNER_TEMP/webviewify-android-sdk"
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
         env:
           ANDROID_SDK_ROOT: ${{ runner.temp }}/webviewify-android-sdk
         with:
-          cmdline-tools-version: '12266719'
+          cmdline-tools-version: '15859902'
           accept-android-sdk-licenses: 'false'
           packages: ''
 
       - name: Verify and install Android SDK
         run: |
           set -euo pipefail
-          /usr/bin/python3 scripts/ci/verify-android-cli.py
+          /usr/bin/python3 scripts/ci/verify-android-cli.py 22.0
           set +o pipefail
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" --licenses
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/22.0/bin/sdkmanager" --licenses
           set -o pipefail
-          "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
+          "$ANDROID_SDK_ROOT/cmdline-tools/22.0/bin/sdkmanager" 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
 
       - name: Create synthetic inventory
         run: scripts/ci/create-synthetic-config.sh

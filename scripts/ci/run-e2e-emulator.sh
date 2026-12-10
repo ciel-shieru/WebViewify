@@ -3,8 +3,8 @@
 set -euo pipefail
 : "${ANDROID_HOME:?Android SDK is required}"
 : "${RUNNER_TEMP:?Runner temporary directory is required}"
-sdkmanager="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-avdmanager="$ANDROID_HOME/cmdline-tools/16.0/bin/avdmanager"
+sdkmanager="$ANDROID_HOME/cmdline-tools/22.0/bin/sdkmanager"
+avdmanager="$ANDROID_HOME/cmdline-tools/22.0/bin/avdmanager"
 emulator="$ANDROID_HOME/emulator/emulator"
 adb="$ANDROID_HOME/platform-tools/adb"
 export EMULATOR_PORT=5554
@@ -59,7 +59,10 @@ if [[ -n $(awk 'NR > 1 && NF {print}' <<< "$inventory") ]]; then
     exit 1
 fi
 printf 'no\n' | "$avdmanager" create avd --name webviewify-ci --package 'system-images;android-37.0;google_apis;x86_64' --abi google_apis/x86_64
-grep '^target=' "$ANDROID_AVD_HOME/webviewify-ci.ini"
+if ! grep -Fx 'target=android-37.0' "$ANDROID_AVD_HOME/webviewify-ci.ini"; then
+    echo 'AVD target is not android-37.0.' >&2
+    exit 1
+fi
 cat >> "$ANDROID_AVD_HOME/webviewify-ci.avd/config.ini" <<'CONFIG'
 hw.ramSize=4096
 vm.heapSize=512
@@ -117,10 +120,13 @@ if [[ $(awk 'NR > 1 && NF {print $1}' <<< "$inventory") != "$ANDROID_SERIAL" ]];
     echo 'Expected only the managed emulator before running tests.' >&2
     exit 1
 fi
-timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell df -h /data
+if ! timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell df -h /data; then
+    echo 'Could not inspect emulator data partition before installs.' >&2
+    exit 1
+fi
 bash scripts/ci/verify-synthetic-isolation.sh --prebuilt
-package_path=$(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path --user current android)
-if ! grep -q '^package:' <<< "$package_path"; then
+if ! package_path=$(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path --user current android) ||
+   ! grep -q '^package:' <<< "$package_path"; then
     echo 'Package manager current-user check failed before connected tests.' >&2
     exit 1
 fi

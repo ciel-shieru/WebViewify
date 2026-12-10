@@ -26,8 +26,8 @@ for fixture in fixture fixture-passkey; do
     esac
     [[ $package == "$expected_package" ]]
     packages+=("$package")
-    package_path=$(timeout -k 2 10 "$adb" -s "$serial" shell pm path --user current android)
-    if ! grep -q '^package:' <<< "$package_path"; then
+    if ! package_path=$(timeout -k 2 10 "$adb" -s "$serial" shell pm path --user current android) ||
+       ! grep -q '^package:' <<< "$package_path"; then
         echo 'Package manager current-user check failed before install.' >&2
         exit 1
     fi
