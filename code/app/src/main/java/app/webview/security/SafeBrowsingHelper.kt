@@ -13,16 +13,23 @@ class SafeBrowsingHelper {
 
     private var webView: WebView? = null
 
-    fun enable(webView: WebView) {
+    fun enable(webView: WebView, onReady: (Boolean) -> Unit = {}) {
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
                 Log.d(TAG, "Safe Browsing not supported on this WebView provider")
+                onReady(true)
                 return
             }
             this.webView = webView
-            Log.d(TAG, "Safe Browsing helper attached; onSafeBrowsingHit dispatch enabled")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.START_SAFE_BROWSING)) {
+                @Suppress("DEPRECATION")
+                WebViewCompat.startSafeBrowsing(webView.context) { success -> onReady(success) }
+            } else {
+                onReady(true)
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to initialise Safe Browsing helper", e)
+            Log.w(TAG, "Failed to initialise Safe Browsing helper")
+            onReady(false)
         }
     }
 
@@ -42,10 +49,6 @@ class SafeBrowsingHelper {
      * loading. The Safe Browsing callback is then signalled with [android.webkit.SafeBrowsingResponse.backToSafety].
      */
     fun onSafeBrowsingHit(backToSafety: () -> Unit) {
-        val wv = webView
-        if (wv != null && wv.canGoBack()) {
-            wv.post { wv.goBack() }
-        }
         backToSafety()
     }
 }

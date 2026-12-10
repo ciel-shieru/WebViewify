@@ -37,25 +37,38 @@ class OriginAllowlistTest {
         return OriginAllowlist(context)
     }
 
+    @Test
+    fun `origin comparison includes effective port and rejects malformed authorities`() {
+        val allowlist = buildAllowlist(origins = listOf("https://example.com", "https://*.example.com:8443"))
+        assertTrue(allowlist.isAllowedForNavigation("https://example.com:443/path"))
+        assertFalse(allowlist.isAllowedForNavigation("https://example.com:8443/path"))
+        assertTrue(allowlist.isAllowedForNavigation("https://sub.example.com:8443/path"))
+        assertFalse(allowlist.isAllowedForNavigation("https://sub.example.com/path"))
+        assertFalse(allowlist.isAllowedForNavigation("https://user@example.com/path"))
+        assertFalse(allowlist.isAllowedForNavigation("https://example.com:65536/path"))
+        assertFalse(allowlist.isAllowedForNavigation("about:blank#fragment"))
+        assertFalse(allowlist.isAllowedForNavigation("https://example.0x/"))
+    }
+
     @Nested
     @DisplayName("isAllowedOrigin - HTTPS matching")
     inner class HttpsMatching {
 
         @Test
         fun `allowed HTTPS domain returns true`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://example.com/"))
         }
 
         @Test
         fun `different domain returns false`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://different.com/"))
         }
 
         @Test
         fun `HTTP URL always returns false`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertFalse(allowlist.isAllowedOrigin("http://example.com/"))
         }
 
@@ -125,25 +138,25 @@ class OriginAllowlistTest {
 
         @Test
         fun `wildcard star example com matches sub example com`() {
-            val allowlist = buildAllowlist(origins = listOf("*.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://sub.example.com/"))
         }
 
         @Test
         fun `wildcard star example com matches deep sub example com`() {
-            val allowlist = buildAllowlist(origins = listOf("*.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://deep.sub.example.com/"))
         }
 
         @Test
         fun `wildcard star example com does NOT match exact example com`() {
-            val allowlist = buildAllowlist(origins = listOf("*.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://example.com/"))
         }
 
         @Test
         fun `wildcard matching is case insensitive`() {
-            val allowlist = buildAllowlist(origins = listOf("*.EXAMPLE.COM"))
+            val allowlist = buildAllowlist(origins = listOf("https://*.EXAMPLE.COM"))
             assertTrue(allowlist.isAllowedOrigin("https://sub.example.com/"))
         }
 
@@ -176,9 +189,9 @@ class OriginAllowlistTest {
     inner class PortNumbers {
 
         @Test
-        fun `URL with port number matches when host matches`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
-            assertTrue(allowlist.isAllowedOrigin("https://example.com:8443/"))
+        fun `URL with different port does not match`() {
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
+            assertFalse(allowlist.isAllowedOrigin("https://example.com:8443/"))
         }
     }
 
@@ -188,19 +201,19 @@ class OriginAllowlistTest {
 
         @Test
         fun `path components are stripped for origin matching`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://example.com/path/to/page"))
         }
 
         @Test
         fun `query string does not affect origin matching`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://example.com/?query=value"))
         }
 
         @Test
         fun `fragment does not affect origin matching`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://example.com/#fragment"))
         }
     }
@@ -234,7 +247,7 @@ class OriginAllowlistTest {
 
         @Test
         fun `https allowed origin passes navigation`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertTrue(allowlist.isAllowedForNavigation("https://example.com/"))
         }
 
@@ -246,7 +259,7 @@ class OriginAllowlistTest {
 
         @Test
         fun `unallowed domain fails navigation`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com"))
             assertFalse(allowlist.isAllowedForNavigation("https://evil.com/"))
         }
     }
@@ -257,8 +270,8 @@ class OriginAllowlistTest {
 
         @Test
         fun `full URL pattern matches hostname`() {
-            val allowlist = buildAllowlist(origins = listOf("https://login.microsoftonline.com"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+            val allowlist = buildAllowlist(origins = listOf("https://login.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
@@ -268,21 +281,21 @@ class OriginAllowlistTest {
         }
 
         @Test
-        fun `full URL pattern with query params matches hostname`() {
-            val allowlist = buildAllowlist(origins = listOf("https://login.microsoftonline.com?redirect"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+        fun `configured origin with query is rejected`() {
+            val allowlist = buildAllowlist(origins = listOf("https://login.example.com?redirect"))
+            assertFalse(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
         fun `hostname-only pattern matches same hostname`() {
-            val allowlist = buildAllowlist(origins = listOf("login.microsoftonline.com"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+            val allowlist = buildAllowlist(origins = listOf("https://login.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
         fun `wildcard pattern matches subdomain`() {
-            val allowlist = buildAllowlist(origins = listOf("*.microsoftonline.com"))
-            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/"))
+            val allowlist = buildAllowlist(origins = listOf("https://*.example.com"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
@@ -291,13 +304,13 @@ class OriginAllowlistTest {
             // (it nests `*.` into the scheme), and ConfigValidator rejects
             // it at build time. The runtime falls back to exact-host matching,
             // which does not match the subdomain.
-            val allowlist = buildAllowlist(origins = listOf("*.https://login.microsoftonline.com"))
+            val allowlist = buildAllowlist(origins = listOf("*.https://login.example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://login.example.com/"))
         }
 
         @Test
         fun `different domains do not match`() {
-            val allowlist = buildAllowlist(origins = listOf("office.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://office.example.com"))
             assertFalse(allowlist.isAllowedOrigin("https://gmail.com/"))
         }
 
@@ -321,14 +334,14 @@ class OriginAllowlistTest {
         fun `webapp-e redirect with query params matches allowed origin`() {
             val allowlist = buildAllowlist(origins = listOf(
                 "https://webmail.example.com",
-                "https://login.microsoftonline.com"
+                "https://login.example.com"
             ))
-            assertTrue(allowlist.isAllowedOrigin("https://login.microsoftonline.com/common/oauth/v2.0/authorize?client_id=blah"))
+            assertTrue(allowlist.isAllowedOrigin("https://login.example.com/common/oauth/v2.0/authorize?client_id=blah"))
         }
 
         @Test
         fun `redirect with path and query matches hostname only`() {
-            val allowlist = buildAllowlist(origins = listOf("webmail.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://webmail.example.com"))
             assertTrue(allowlist.isAllowedOrigin("https://webmail.example.com/mail/?query=value"))
         }
     }
@@ -339,9 +352,9 @@ class OriginAllowlistTest {
 
         @Test
         fun `getAllowedOrigins returns configured origins`() {
-            val allowlist = buildAllowlist(origins = listOf("example.com", "cdn.example.com"))
+            val allowlist = buildAllowlist(origins = listOf("https://example.com", "https://cdn.example.com"))
             val origins = allowlist.getAllowedOrigins()
-            assertTrue(origins.toSet() == setOf("example.com", "cdn.example.com"))
+            assertTrue(origins.toSet() == setOf("https://example.com", "https://cdn.example.com"))
         }
 
         @Test

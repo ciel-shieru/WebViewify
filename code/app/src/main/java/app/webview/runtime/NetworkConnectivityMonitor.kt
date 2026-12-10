@@ -34,6 +34,7 @@ class NetworkConnectivityMonitor(
     private val connectivityManager: ConnectivityManager?,
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
     private val onConnectivityRestored: () -> Unit = {},
+    private val onConnectivityChanged: (Boolean) -> Unit = {},
 ) {
 
     @Volatile
@@ -44,20 +45,32 @@ class NetworkConnectivityMonitor(
 
     fun start() {
         val cm = connectivityManager ?: return
-        isOnline = cm.activeNetwork != null
+        var currentDefault = cm.activeNetwork
+        isOnline = currentDefault != null
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                isOnline = true
-                mainHandler.post { onConnectivityRestored() }
+                mainHandler.post {
+                    currentDefault = network
+                    isOnline = true
+                    onConnectivityChanged(true)
+                    onConnectivityRestored()
+                }
             }
             override fun onLost(network: Network) {
-                if (cm.activeNetwork == null) {
-                    isOnline = false
+                mainHandler.post {
+                    if (currentDefault == network) {
+                        currentDefault = null
+                        isOnline = false
+                        onConnectivityChanged(false)
+                    }
                 }
             }
             override fun onUnavailable() {
-                if (cm.activeNetwork == null) {
-                    isOnline = false
+                mainHandler.post {
+                    if (currentDefault == null) {
+                        isOnline = false
+                        onConnectivityChanged(false)
+                    }
                 }
             }
         }

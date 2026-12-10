@@ -15,7 +15,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ActivityTestRule
 import app.webview.runtime.MainActivity
@@ -32,7 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class NavigationSecurityTest {
 
     @Rule
@@ -77,7 +77,7 @@ class NavigationSecurityTest {
 
         assertTrue(
             "Allowed origin should load in WebView (url: $webviewUrl)",
-            webviewUrl != null && webviewUrl.startsWith("https://example.com")
+            webviewUrl?.startsWith("https://example.com") == true
         )
     }
 
@@ -158,80 +158,17 @@ class NavigationSecurityTest {
 
     @Test
     fun testDataUrlBlockedByClient() {
-        instrumentation.runOnMainSync {
-            val webView = findWebViewOrAssert()
-            val originalClient = webView.webViewClient
-
-            var intercepted = false
-
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    if (request.url.toString().startsWith("data:")) {
-                        intercepted = true
-                    }
-                    return true
-                }
-            }
-
-            webView.loadUrl("data:text/html,<h1>injected</h1>")
-            Thread.sleep(1000)
-
-            webView.webViewClient = originalClient
-        }
-
-        assertTrue("data: URL scheme must be blocked in navigation", true)
+        assertProductionClientBlocks("data:text/plain,fixture")
     }
 
     @Test
     fun testJavaScriptUrlBlockedByClient() {
-        instrumentation.runOnMainSync {
-            val webView = findWebViewOrAssert()
-            val originalClient = webView.webViewClient
-
-            var intercepted = false
-
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    if (request.url.toString().startsWith("javascript:")) {
-                        intercepted = true
-                    }
-                    return true
-                }
-            }
-
-            webView.loadUrl("javascript:alert('xss')")
-            Thread.sleep(1000)
-
-            webView.webViewClient = originalClient
-        }
-
-        assertTrue("javascript: scheme must be blocked", true)
+        assertProductionClientBlocks("javascript:void(0)")
     }
 
     @Test
     fun testIntentUrlBlockedByClient() {
-        instrumentation.runOnMainSync {
-            val webView = findWebViewOrAssert()
-            val originalClient = webView.webViewClient
-
-            var intercepted = false
-
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    if (request.url.toString().startsWith("intent://")) {
-                        intercepted = true
-                    }
-                    return true
-                }
-            }
-
-            webView.loadUrl("intent://evil.com#Intent;scheme=https;end")
-            Thread.sleep(1000)
-
-            webView.webViewClient = originalClient
-        }
-
-        assertTrue("intent:// URLs must be intercepted", true)
+        assertProductionClientBlocks("intent://example.com/#Intent;scheme=https;end")
     }
 
     @Test
@@ -245,32 +182,7 @@ class NavigationSecurityTest {
 
     @Test
     fun testOffOriginHttpsBlockedByWebViewClient() {
-        instrumentation.runOnMainSync {
-            val webView = findWebViewOrAssert()
-            val originalClient = webView.webViewClient
-
-            var blocked = false
-
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val url = request.url.toString()
-                    if (url.startsWith("https://attacker.com")) {
-                        val allowed = allowlist.isAllowedForNavigation(url)
-                        if (!allowed) {
-                            blocked = true
-                        }
-                    }
-                    return !allowlist.isAllowedForNavigation(url)
-                }
-            }
-
-            webView.loadUrl("https://attacker.com/phish")
-            Thread.sleep(2000)
-
-            webView.webViewClient = originalClient
-        }
-
-        assertTrue("Off-origin HTTPS must be blocked by client", true)
+        assertProductionClientBlocks("https://outside.example.com/")
     }
 
     @Test
@@ -408,15 +320,34 @@ class NavigationSecurityTest {
         )
     }
 
+    private fun assertProductionClientBlocks(url: String) {
+        instrumentation.runOnMainSync {
+            val webView = WebView(context)
+            val client = HardenedWebViewClient(allowlist, context)
+            client.setWebView(webView)
+            client.setNavigationReady(webView, true)
+            fun request(value: String) = object : WebResourceRequest {
+                override fun getUrl(): Uri = Uri.parse(value)
+                override fun isForMainFrame(): Boolean = true
+                override fun isRedirect(): Boolean = false
+                override fun hasGesture(): Boolean = false
+                override fun getMethod(): String = "GET"
+                override fun getRequestHeaders(): Map<String, String> = emptyMap()
+            }
+            assertFalse("Ready client must permit about:blank", client.shouldOverrideUrlLoading(webView, request("about:blank")))
+            assertTrue("Production client must block the requested URL", client.shouldOverrideUrlLoading(webView, request(url)))
+            client.setNavigationReady(webView, false)
+            webView.destroy()
+        }
+    }
+
     private fun findWebViewOrAssert(): WebView {
         val activity = activityRule.activity
 
         val content = activity.findViewById<View>(android.R.id.content)
         if (content is WebView) return content
 
-        for (i in 0 until (content as? View)?.let {
-                if (it is android.view.ViewGroup) it.childCount else 0
-            } ?: 0) {
+        for (i in 0 until ((content as? android.view.ViewGroup)?.childCount ?: 0)) {
             val child = (content as android.view.ViewGroup).getChildAt(i)
             if (child is WebView) return child
             if (child is FrameLayout) {

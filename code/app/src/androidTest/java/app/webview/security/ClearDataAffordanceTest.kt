@@ -16,7 +16,6 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.ActivityTestRule
 import app.webview.config.AppConfig
-import app.webview.passkeys.PasskeyManager
 import app.webview.runtime.MainActivity
 import app.webview.security.UserDataManager
 import app.webview.util.clearTestOrigins
@@ -89,21 +88,13 @@ class ClearDataAffordanceTest {
     }
 
     @Test
-    fun testPasskeyManagerWiredWhenEnabled() {
+    fun testManagerWebViewWiredWhenPasskeysEnabled() {
         activityRule.launchActivity(Intent())
-
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        var passkeyNonNull = false
-        instrumentation.runOnMainSync {
-            val activity = activityRule.activity
-            val passkey = readPrivateField(activity, "passkeyManager")
-            passkeyNonNull = passkey is PasskeyManager
+        var wired = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            wired = readPrivateField(activityRule.activity, "managerWebView") is android.webkit.WebView
         }
-
-        assertTrue(
-            "MainActivity.passkeyManager must be a PasskeyManager instance when PASSKEYS_ENABLED=true",
-            passkeyNonNull
-        )
+        assertTrue("A current WebView must be wired for enabled passkeys", wired)
     }
 
     @Test

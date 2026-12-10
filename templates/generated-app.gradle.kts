@@ -3,41 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Repositories provided by settings.gradle.kts (PREFER_SETTINGS)
+// Repositories provided by settings.gradle.kts (FAIL_ON_PROJECT_REPOS)
 
-{{GENERATE_DEPENDENCY}}
-tasks.register("cleanBeforeAssemble") {
-    description = "Cleans build outputs before assemble"
-    group = "build"
-    doLast {
-        val buildDir = file("build")
-        if (buildDir.exists()) {
-            buildDir.deleteRecursively()
-            logger.lifecycle("Cleaned build output")
-        }
+val appId = extra["webviewify.appId"] as String
+val appVersionCode = extra["webviewify.versionCode"] as Int
+val appVersionName = extra["webviewify.versionName"] as String
+tasks.configureEach {
+    if (!name.startsWith("clean") && name !in listOf("tasks", "help", "projects", "properties")) {
+        dependsOn(":generateWebViewApps")
     }
-}
-
-afterEvaluate {
-    tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-
-    val cleanApkName = tasks.register("cleanApkName_{{SLUG_NAME}}") {
-        doLast {
-            val apkDir = file("build/outputs/apk/release")
-            if (apkDir.exists()) {
-                apkDir.listFiles()?.filter { it.extension == "apk" && !it.name.contains("unsigned") }?.forEach { apk ->
-                    val slugDir = file("build/outputs/apk/{{SLUG_NAME}}")
-                    slugDir.mkdirs()
-                    val newName = "{{APP_ID}}-" + apk.name.substringAfterLast("-")
-                        .removeSuffix(".apk") + ".apk"
-                    val targetPath = slugDir.path + "/" + newName
-                    apk.copyTo(file(targetPath), overwrite = true)
-                }
-            }
-        }
-    }
-
-    tasks.findByName("assembleRelease")?.finalizedBy(cleanApkName)
 }
 
 android {
@@ -51,19 +25,19 @@ android {
     }
 
     defaultConfig {
-        applicationId = "{{APP_ID}}"
+        applicationId = appId
         minSdk = 26
         targetSdk = 37
-        versionCode = {{VERSION_CODE}}
-        versionName = "{{VERSION_NAME}}"
+        versionCode = appVersionCode
+        versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
         create("release") {
-            storeFile = file(System.getenv("KEYSTORE_PATH") ?: "build/signing.jks")
+            storeFile = System.getenv("KEYSTORE_PATH")?.let { file(it) }
             storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS"){{KEY_ALIAS_FALLBACK}}
+            keyAlias = System.getenv("KEY_ALIAS")
             keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
@@ -74,9 +48,12 @@ android {
             isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "{{PROGUARD_PATH}}"
+                rootProject.file("code/app/proguard-rules.pro")
             )
-            signingConfig = signingConfigs.getByName("release")
+            // With no signing inputs, retain the local unsigned build path. Partial
+            // inputs use the release signing config and fail AGP validation.
+            signingConfig = if (listOf("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+                    .any { !System.getenv(it).isNullOrBlank() }) signingConfigs.getByName("release") else null
         }
         debug {
             isDebuggable = true

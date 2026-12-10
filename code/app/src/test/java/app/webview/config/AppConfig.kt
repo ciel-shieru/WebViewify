@@ -38,7 +38,7 @@ object AppConfig {
 
     @JvmField var WEBVIEW_JAVASCRIPT_ENABLED: Boolean = true
     @JvmField var WEBVIEW_DOM_STORAGE_ENABLED: Boolean = true
-    @JvmField var WEBVIEW_DATABASE_ENABLED: Boolean = true
+    @JvmField var WEBVIEW_DATABASE_ENABLED: Boolean = false
     @JvmField var WEBVIEW_ENABLE_DOWNLOADS: Boolean = false
     @JvmField var WEBVIEW_ALLOW_FILE_ACCESS: Boolean = false
     @JvmField var WEBVIEW_ALLOW_CONTENT_ACCESS: Boolean = false

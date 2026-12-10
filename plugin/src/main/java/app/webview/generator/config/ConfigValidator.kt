@@ -1,5 +1,7 @@
 package app.webview.generator.config
 
+import app.webview.origin.HttpsOrigin
+import com.google.common.net.InternetDomainName
 import java.io.File
 import java.net.URL
 
@@ -30,7 +32,6 @@ object ConfigValidator {
         "network_state",
         "microphone",
         "camera",
-        "notifications",
         "coarse_location",
         "fine_location"
     )
@@ -62,6 +63,13 @@ object ConfigValidator {
     fun validate(config: WebViewAppConfig): List<String> {
         val errors = mutableListOf<String>()
 
+        if (config.app.name.codePoints().anyMatch { c -> c !in 0x20..0xD7FF && c !in 0xE000..0xFFFD && c !in 0x10000..0x10FFFF && c != 0x09 && c != 0x0A && c != 0x0D }) {
+            errors.add("app.name contains characters not permitted in XML")
+        }
+        if (!Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}").matches(config.app.versionName)) {
+            errors.add("versionName must use 1-64 ASCII letters, digits, dots, underscores, plus or hyphen")
+        }
+        if (config.app.versionCode !in 1..2_100_000_000) errors.add("versionCode must be between 1 and 2100000000")
         validateApplicationId(config, errors)
         validateStartUrl(config, errors)
         validateAllowedOrigins(config, errors)
@@ -105,7 +113,7 @@ object ConfigValidator {
 
     private fun validateAllowedOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
         for (origin in config.site.allowedOrigins) {
-            if (!HTTPS_ORIGIN_REGEX.matches(origin)) {
+            if (!validOrigin(origin)) {
                 errors.add("allowedOrigins entry must be an HTTPS origin without path, query, or fragment: $origin")
             }
         }
@@ -118,12 +126,12 @@ object ConfigValidator {
      */
     private fun validateWildcardOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
         val allowedHosts = config.site.allowedOrigins
-            .filter { HTTPS_ORIGIN_REGEX.matches(it) && !isWildcardOrigin(it) }
-            .map { extractHost(it) }
+            .filter { validOrigin(it) && !isWildcardOrigin(it) }
+            .map { originKey(it) }
             .toSet()
 
         for (origin in config.site.allowedOrigins) {
-            if (!isWildcardOrigin(origin)) continue
+            if (!isWildcardOrigin(origin) || !validOrigin(origin)) continue
             val hostPart = origin.removePrefix("https://").substringBefore(":")
             // The valid form is `*.host.tld` — exactly one `*.` at the start.
             // Reject any other `*` in the host (e.g. `*.*.example.com`).
@@ -137,7 +145,10 @@ object ConfigValidator {
                 errors.add("Wildcard origin '$origin' must include a non-wildcard parent host")
                 continue
             }
-            if (wildcardDomain !in allowedHosts) {
+            if (!hasRegistrableWildcardParent(origin)) {
+                errors.add("Wildcard origin parent must be below a recognized public suffix")
+            }
+            if (originKey(origin.replace("*.", "")) !in allowedHosts) {
                 errors.add("Wildcard origin '$origin' requires its non-wildcard parent '$wildcardDomain' to be in allowedOrigins")
             }
         }
@@ -148,17 +159,9 @@ object ConfigValidator {
     }
 
     private fun validateStartUrlInAllowedOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
-        try {
-            val startUri = java.net.URI(config.site.startUrl)
-            val startHost = startUri.host
-            val allowedHosts = config.site.allowedOrigins
-                .filter { HTTPS_ORIGIN_REGEX.matches(it) }
-                .map { extractHost(it) }
-
-            if (startHost != null && startHost !in allowedHosts) {
-                errors.add("startUrl host must be in allowedOrigins: startUrl host is '$startHost'")
-            }
-        } catch (e: Exception) {
+        val start = HttpsOrigin.parse(config.site.startUrl)
+        if (start == null || config.site.allowedOrigins.none { HttpsOrigin.parse(it, configured = true)?.matches(start) == true }) {
+            errors.add("startUrl host must be in allowedOrigins")
         }
     }
 
@@ -183,48 +186,22 @@ object ConfigValidator {
         }
     }
 
-    /**
-     * F-19 §4d per ADR-0017: passkey-enabled release builds must have a real
-     * signing cert fingerprint. The check is: either `KEYSTORE_PATH` env var
-     * points at an existing keystore OR `generated/<slug>/build/signing.jks`
-     * exists.
-     *
-     * The "release build" gate is implemented as: only fire the rule when the
-     * `KEYSTORE_PATH` env var is set, or when `generated/<slug>/build/signing.jks`
-     * is present. In a debug/dev context (no `KEYSTORE_PATH` and no project
-     * keystore), the rule is a no-op — debug builds are permitted to ship with
-     * the `00:00:...` placeholder until ADR-0019's `finalizeAssetLinks` task
-     * regenerates `assetlinks.json` for release builds (per the ADR-0017
-     * "release-build-only" consequence).
-     *
-     * ADR-0019's `finalizeAssetLinks` task regenerates `assetlinks.json` with
-     * the real fingerprint after `assembleRelease`; this rule is the
-     * validation-time guard that makes ADR-0019's task meaningful.
+    /** Validate an explicitly supplied keystore path when passkeys are enabled.
+     * Release certificate verification occurs against the built APK during finalization.
      */
     private fun validatePasskeysCertAvailable(config: WebViewAppConfig, errors: MutableList<String>) {
         if (!config.passkeys.enabled) return
 
         val keystoreFromEnv = System.getenv("KEYSTORE_PATH")
-        val projectKeystore = run {
-            val slug = config.app.applicationId.substringAfterLast(".")
-            File("generated/$slug/build/signing.jks")
-        }
-
-        // Debug-build gate: if neither KEYSTORE_PATH is set nor a project
-        // keystore is present, skip the rule entirely.
-        if (keystoreFromEnv.isNullOrEmpty() && !projectKeystore.isFile) return
-
-        val keystoreFile = if (!keystoreFromEnv.isNullOrEmpty()) {
-            File(keystoreFromEnv)
-        } else {
-            projectKeystore
-        }
+        // Signing is explicit; never infer a module path from the application ID.
+        if (keystoreFromEnv.isNullOrEmpty()) return
+        val keystoreFile = File(keystoreFromEnv)
 
         if (!keystoreFile.isFile) {
             errors.add(
                 "Passkeys enabled but no signing keystore available. Passkeys require the " +
                 "release signing-cert fingerprint in assetlinks.json (per ADR-0019). Set " +
-                "KEYSTORE_PATH or place a keystore at generated/<slug>/build/signing.jks."
+                "KEYSTORE_PATH to an existing keystore."
             )
         }
     }
@@ -232,39 +209,38 @@ object ConfigValidator {
     private fun validateMixedContentMode(config: WebViewAppConfig, errors: MutableList<String>) {
         if (config.webView.mixedContentMode !in VALID_MIXED_CONTENT_MODES) {
             errors.add("mixedContentMode must be one of: never, always, compatibility. Got: '${config.webView.mixedContentMode}'")
+        } else if (config.webView.mixedContentMode != "never") {
+            val justification = config.webView.mixedContentJustification
+            if (justification.isNullOrBlank()) errors.add("webView.mixedContentJustification is required for mixed content")
+            else validateJustification(justification, "mixedContentJustification", errors)
         }
     }
 
     /**
      * F-19 §4b per ADR-0017: restrict `permissions` entries to the
-     * `ManifestGenerator.mapPermissions` shorthand set or a literal
-     * `android.permission.*`. Reject unknown bare strings (e.g. `camra`)
+     * `ManifestGenerator.mapPermissions` shorthand set. Reject unknown strings
      * with an actionable error.
      */
     private fun validatePermissionsList(config: WebViewAppConfig, errors: MutableList<String>) {
+        if ("fine_location" in config.permissions && "coarse_location" !in config.permissions) {
+            errors.add("fine_location requires coarse_location for Android runtime permission requests")
+        }
         for (perm in config.permissions) {
             if (perm in KNOWN_PERMISSION_SHORTHANDS) continue
-            if (perm.startsWith("android.permission.")) continue
             errors.add(
-                "Unknown permission shorthand '$perm'. Known shorthands: ${KNOWN_PERMISSION_SHORTHANDS.sorted().joinToString(", ")}. " +
-                "Or use a literal 'android.permission.<NAME>'."
+                "Unknown permission shorthand '$perm'. Known shorthands: ${KNOWN_PERMISSION_SHORTHANDS.sorted().joinToString(", ")}. "
             )
         }
     }
 
     /**
-     * F-19 §4c per ADR-0017: if `pushNotifications.enabled: true`, require
-     * `notifications` permission, a supported `mode`, and (for `native`) a
-     * `registrationEndpoint` + non-GMS `nativeProvider`. Reject GMS-native
-     * `provider` to prevent a re-introduction of the F-07/F-32 GMS catalog.
+     * Push delivery is not implemented, so enabled configurations are rejected.
+     * Validate legacy fields as well to give actionable configuration errors.
      */
     private fun validatePushRequirements(config: WebViewAppConfig, errors: MutableList<String>) {
         val push = config.pushNotifications
         if (!push.enabled) return
-
-        if (!config.permissions.contains("notifications")) {
-            errors.add("pushNotifications.enabled requires 'notifications' in permissions (POST_NOTIFICATIONS runtime permission)")
-        }
+        errors.add("pushNotifications.enabled is unsupported: no web or native push transport is implemented")
 
         if (push.mode !in VALID_PUSH_MODES) {
             errors.add("pushNotifications.mode must be one of: ${VALID_PUSH_MODES.sorted().joinToString(", ")}. Got: '${push.mode}'")
@@ -368,7 +344,7 @@ object ConfigValidator {
     private fun validateSubresourceOrigins(config: WebViewAppConfig, errors: MutableList<String>) {
         val subresourceOrigins = config.site.subresourceOrigins ?: return
         for (origin in subresourceOrigins) {
-            if (!HTTPS_ORIGIN_REGEX.matches(origin)) {
+            if (!validOrigin(origin)) {
                 errors.add("subresourceOrigins entry must be an HTTPS origin without path, query, or fragment: $origin")
             }
         }
@@ -383,12 +359,12 @@ object ConfigValidator {
         val subresourceOrigins = config.site.subresourceOrigins ?: return
 
         val allowedHosts = subresourceOrigins
-            .filter { HTTPS_ORIGIN_REGEX.matches(it) && !isWildcardOrigin(it) }
-            .map { extractHost(it) }
+            .filter { validOrigin(it) && !isWildcardOrigin(it) }
+            .map { originKey(it) }
             .toSet()
 
         for (origin in subresourceOrigins) {
-            if (!isWildcardOrigin(origin)) continue
+            if (!isWildcardOrigin(origin) || !validOrigin(origin)) continue
             val hostPart = origin.removePrefix("https://").substringBefore(":")
             val bodyAfterWildcard = hostPart.removePrefix("*.")
             if (hostPart != "*.$bodyAfterWildcard" || bodyAfterWildcard.contains('*')) {
@@ -400,10 +376,25 @@ object ConfigValidator {
                 errors.add("Wildcard subresourceOrigin '$origin' must include a non-wildcard parent host")
                 continue
             }
-            if (wildcardDomain !in allowedHosts) {
+            if (!hasRegistrableWildcardParent(origin)) {
+                errors.add("Wildcard origin parent must be below a recognized public suffix")
+            }
+            if (originKey(origin.replace("*.", "")) !in allowedHosts) {
                 errors.add("Wildcard subresourceOrigin '$origin' requires its non-wildcard parent '$wildcardDomain' to be in subresourceOrigins")
             }
         }
+    }
+
+    private fun validOrigin(origin: String): Boolean = HttpsOrigin.parse(origin, configured = true) != null
+
+    private fun originKey(origin: String): String {
+        val parsed = HttpsOrigin.parse(origin, configured = true) ?: return ""
+        return "${parsed.host}:${parsed.port}"
+    }
+
+    private fun hasRegistrableWildcardParent(origin: String): Boolean {
+        val host = HttpsOrigin.parse(origin, configured = true)?.host ?: return false
+        return try { InternetDomainName.from(host).isUnderPublicSuffix } catch (_: IllegalArgumentException) { false }
     }
 
     private fun extractHost(origin: String): String {

@@ -1,70 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-APP="${1:?Usage: build-release.sh <slugs...>}"
-
-# 1. Compile plugin
-./gradlew webviewifySetup --no-daemon || { echo "Plugin setup failed"; exit 1; }
-
-# 2. Validate config
-./gradlew validateWebViewAppConfigs --no-daemon || { echo "Config validation failed"; exit 1; }
-
-# 3. Generate app modules
-./gradlew generateWebViewApps --no-daemon || { echo "App generation failed"; exit 1; }
-
-# 4. Recreate dummy keystores for signing
-for slug in $APP; do
-    if [ ! -f "generated/$slug/build/signing.jks" ]; then
-        mkdir -p "generated/$slug/build"
-        keytool -genkeypair -alias debug -keyalg RSA -keysize 2048 -validity 365 \
-            -keystore "generated/$slug/build/signing.jks" -storepass android -keypass android \
-            -dname "CN=Debug, OU=dev, O=test, L=test, S=test, C=US" 2>/dev/null
-    fi
+cd "$(dirname "$0")/../.."
+if (($# == 0)); then echo 'Usage: build-release.sh <slug> [slug...]' >&2; exit 1; fi
+for slug in "$@"; do
+    [[ "$slug" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo 'Invalid slug' >&2; exit 1; }
 done
-
-# 5. Build debug APKs
-./gradlew :generated:${APP}:assembleDebug --no-daemon || { echo "Build failed"; exit 1; }
-
-# 6. Show built artifact
-echo "Built:"
-find generated/$APP/build/outputs/apk/ -name "*.apk" -newer .git/index 2>/dev/null | while read -r apk; do
-    echo "  $apk ($(du -h "$apk" | cut -f1))"
+# Invalidate only the managed current marker; immutable previously verified objects remain.
+for slug in "$@"; do scripts/ci/verified-release-store.py invalidate "$slug"; done
+cleanup_on_failure() {
+    status=$?
+    if ((status != 0)); then
+        for slug in "$@"; do
+            if scripts/ci/verified-release-store.py invalidate "$slug"; then :
+            else echo 'Failed to invalidate a release marker' >&2; fi
+        done
+    fi
+}
+trap 'cleanup_on_failure "$@"' EXIT
+: "${KEYSTORE_PATH:?KEYSTORE_PATH is required}"
+: "${KEYSTORE_PASSWORD:?KEYSTORE_PASSWORD is required}"
+: "${KEY_ALIAS:?KEY_ALIAS is required}"
+: "${KEY_PASSWORD:?KEY_PASSWORD is required}"
+: "${EXPECTED_SIGNER_SHA256:?EXPECTED_SIGNER_SHA256 is required}"
+[[ -f "$KEYSTORE_PATH" ]] || { echo 'Signing keystore not found' >&2; exit 1; }
+KEYSTORE_PATH="$(realpath -e -- "$KEYSTORE_PATH")"
+export KEYSTORE_PATH
+[[ "${EXPECTED_SIGNER_SHA256//:/}" =~ ^[[:xdigit:]]{64}$ ]] || { echo 'Invalid expected signer digest' >&2; exit 1; }
+for slug in "$@"; do
+    [[ -f "apps/$slug/config.yaml" ]] || { echo 'Requested config missing' >&2; exit 1; }
 done
-echo "Build complete."
-
-# 7. F-18 per ADR-0019: build release APKs, run finalizeAssetLinks<Slug>
-#    for each slug, and assert the produced assetlinks.json does not
-#    contain the placeholder sentinel ('00:00:00:00'). The release
-#    build requires a real keystore at generated/<slug>/build/signing.jks
-#    (set via KEYSTORE_PATH env var for CI).
-for slug in $APP; do
-    echo "Building release APK for $slug..."
-    if ! ./gradlew ":generated:${slug}:assembleRelease" --no-daemon 2>/dev/null; then
-        echo "Release build for $slug skipped (no signing config)."
-        continue
-    fi
-
-    echo "Finalizing assetlinks.json for $slug..."
-    slugCamel="$(echo "$slug" | awk '{$1=toupper(substr($1,1,1))substr($1,2)}1')"
-    if ! ./gradlew ":finalizeAssetLinks${slugCamel}" --no-daemon; then
-        echo "ERROR: finalizeAssetLinks${slugCamel} failed for $slug" >&2
-        exit 1
-    fi
-
-    assetlinks="generated/${slug}/build/assetlinks/release/assetlinks.json"
-    if [ ! -f "$assetlinks" ]; then
-        echo "ERROR: $assetlinks not produced" >&2
-        exit 1
-    fi
-
-    # F-18 per ADR-0019: assert the produced assetlinks.json does NOT
-    # contain the placeholder sentinel substring. A leading-substring
-    # check is sufficient because no real SHA-256 fingerprint begins
-    # with eight zero bytes.
-    if grep -q "00:00:00:00" "$assetlinks"; then
-        echo "ERROR: $assetlinks still contains the placeholder fingerprint" >&2
-        exit 1
-    fi
-
-    echo "AssetLinks for $slug: $assetlinks"
+./gradlew validateWebViewAppConfigs generateWebViewApps --no-daemon
+for slug in "$@"; do
+    task="finalizeAssetLinks${slug^}"
+    ./gradlew ":$task" --no-daemon
+    apk="$(python3 - "generated/$slug/build/outputs/apk/release/output-metadata.json" <<'PY'
+import json, re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = json.loads(p.read_text())
+elements = data['elements']
+if len(elements) != 1 or not re.fullmatch(r'[A-Za-z0-9._-]+\.apk', elements[0]['outputFile']):
+    raise SystemExit('Invalid artifact metadata')
+print(p.parent / elements[0]['outputFile'])
+PY
+)"
+    links="generated/$slug/build/assetlinks/release/assetlinks.json"
+    [[ -s "$links" ]] || { echo 'AssetLinks missing' >&2; exit 1; }
+    scripts/ci/verified-release-store.py publish "$slug" "$apk" "$links"
 done

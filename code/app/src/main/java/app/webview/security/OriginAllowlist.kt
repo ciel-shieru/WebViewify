@@ -8,6 +8,8 @@ import androidx.core.net.toUri
 import app.webview.config.getFromAppConfigList
 import app.webview.config.getFromAppConfigNullableList
 import app.webview.config.getFromAppConfigSet
+import app.webview.runtime.BuildConfig
+import app.webview.origin.HttpsOrigin
 
 internal fun extractHost(url: String): String? {
     var remaining = url
@@ -60,22 +62,15 @@ open class OriginAllowlist internal constructor(context: Context) {
     fun isAllowedOrigin(urlString: String): Boolean {
         if (urlString.isBlank()) return false
 
-        return try {
-            val scheme = extractScheme(urlString)?.lowercase() ?: return false
+        if (urlString == "about:blank") return true
+        val scheme = extractScheme(urlString)?.lowercase() ?: return false
+        if (scheme != "https") return scheme in allowedSchemes
+        return matchesOrigin(urlString, allowedOrigins)
+    }
 
-            when {
-                scheme == "https" -> {
-                    val host = extractHost(urlString)?.lowercase() ?: return false
-                    isHostAllowed(host)
-                }
-                urlString == "about:blank" -> true
-                scheme in allowedSchemes -> true
-                else -> false
-            }
-        } catch (e: Exception) {
-            try { Log.w(TAG, "Error parsing URL: $urlString", e) } catch (_: Exception) {}
-            false
-        }
+    private fun matchesOrigin(url: String, origins: List<String>): Boolean {
+        val actual = HttpsOrigin.parse(url) ?: return false
+        return origins.any { HttpsOrigin.parse(it, configured = true)?.matches(actual) == true }
     }
 
     fun isAllowedForNavigation(urlString: String): Boolean {
@@ -94,58 +89,43 @@ open class OriginAllowlist internal constructor(context: Context) {
         }
     }
 
+    /** Confirm before opening a deliberately restricted external action. */
     fun handleExternalScheme(urlString: String, context: Context): Boolean {
-        val scheme = extractScheme(urlString)?.lowercase() ?: return false
-
-        if (scheme == "http" || scheme == "https") {
-            Log.w(TAG, "Blocked https/http scheme in handleExternalScheme: origin=${safeHost(urlString)}")
-            return false
+        val scheme = extractScheme(urlString)?.lowercase(java.util.Locale.ROOT) ?: return false
+        if (scheme !in allowedSchemes || scheme !in setOf("mailto", "tel", "sms")) return false
+        val activity = context as? android.app.Activity ?: return false
+        val raw = urlString.substringAfter(':').substringBefore('?').substringBefore('#')
+        val recipient = try { Uri.decode(raw) } catch (_: Exception) { return false }
+        if (recipient.isEmpty() || recipient.any { it.isISOControl() }) return false
+        val valid = when (scheme) {
+            "mailto" -> recipient.length <= 254 && recipient.matches(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"))
+            else -> recipient.length <= 32 && recipient.matches(Regex("\\+?[0-9][0-9(). -]*"))
         }
-
-        if (scheme !in allowedSchemes) {
-            Log.w(TAG, "Scheme not in allowlist: $scheme")
-            return false
-        }
-
-        val uri = try {
-            urlString.toUri()
-        } catch (e: Exception) {
-            Log.w(TAG, "Malformed external scheme URI: origin=${safeHost(urlString)}", e)
-            return false
-        }
-
-        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-
-        val pm = context.packageManager
-        val resolveInfos = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, android.content.pm.PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
-        if (resolveInfos.isEmpty()) {
-            Log.w(TAG, "No activity available to handle scheme: $scheme origin=${safeHost(urlString)}")
-            return false
-        }
-
+        if (!valid) return false
+        val action = if (scheme == "tel") android.content.Intent.ACTION_DIAL else android.content.Intent.ACTION_SENDTO
+        val targetScheme = if (scheme == "sms") "smsto" else scheme
+        val intent = android.content.Intent(action, Uri.fromParts(targetScheme, recipient, null))
         return try {
-            context.startActivity(intent)
+            val dialog = android.app.AlertDialog.Builder(activity)
+                .setMessage("Open another app to handle this request?")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    try { activity.startActivity(android.content.Intent.createChooser(intent, null)) }
+                    catch (_: Exception) { Log.w(TAG, "External action unavailable") }
+                }
+                .show()
+            guardConfirmationTouches(dialog)
             true
-        } catch (e: android.content.ActivityNotFoundException) {
-            Log.w(TAG, "ActivityNotFoundException for scheme: $scheme", e)
-            false
-        } catch (e: SecurityException) {
-            Log.w(TAG, "SecurityException for scheme: $scheme", e)
-            false
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to handle external scheme: $scheme", e)
+        } catch (_: Exception) {
+            Log.w(TAG, "External action unavailable")
             false
         }
     }
 
-    fun getAllowedOrigins(): List<String> = allowedOrigins
-    fun getAllowedSchemes(): Set<String> = allowedSchemes
+    internal fun getSubresourceOrigins(): List<String>? = subresourceOrigins?.toList()
+
+    fun getAllowedOrigins(): List<String> = allowedOrigins.toList()
+    fun getAllowedSchemes(): Set<String> = allowedSchemes.toSet()
 
     /**
      * ADR-0026: Check if an HTTPS subresource origin is allowed.
@@ -161,14 +141,8 @@ open class OriginAllowlist internal constructor(context: Context) {
         // Block-all mode: empty list means everything is blocked
         if (list.isEmpty()) return false
 
-        return try {
-            val scheme = extractScheme(urlString)?.lowercase()
-            if (scheme != "https") return null
-            val host = extractHost(urlString)?.lowercase() ?: return false
-            isSubresourceHostAllowed(host, list)
-        } catch (_: Exception) {
-            false
-        }
+        if (!extractScheme(urlString).equals("https", ignoreCase = true)) return null
+        return matchesOrigin(urlString, list)
     }
 
     /**
@@ -190,15 +164,7 @@ open class OriginAllowlist internal constructor(context: Context) {
      * (or the scheme for non-http URLs) so the log line remains useful without leaking
      * the full path / query string.
      */
-    private fun safeHost(url: String): String {
-        return try {
-            val parsed = url.toUri()
-            val host = parsed.host
-            if (!host.isNullOrEmpty()) host else parsed.scheme.orEmpty()
-        } catch (_: Exception) {
-            extractScheme(url) ?: "unknown"
-        }
-    }
+    private fun safeHost(@Suppress("UNUSED_PARAMETER") url: String): String = "redacted"
 
     private fun isHostAllowed(host: String): Boolean {
         for (allowedOrigin in allowedOrigins) {
@@ -228,12 +194,13 @@ open class OriginAllowlist internal constructor(context: Context) {
     }
 
     private fun loadAllowedOrigins(): List<String> {
+        if (!BuildConfig.DEBUG) return getFromAppConfigNullableList("ALLOWED_ORIGINS") ?: emptyList()
         val fromConfig = getFromAppConfigList("ALLOWED_ORIGINS")
-        val fromPrefs = loadFromPrefs(ALLOWED_ORIGINS_KEY)
-        return fromConfig ?: fromPrefs ?: emptyList()
+        return fromConfig ?: loadFromPrefs(ALLOWED_ORIGINS_KEY) ?: emptyList()
     }
 
     private fun loadAllowedSchemes(): Set<String> {
+        if (!BuildConfig.DEBUG) return getFromAppConfigNullableList("ALLOWED_SCHEMES")?.toSet() ?: emptySet()
         return getFromAppConfigSet("ALLOWED_SCHEMES")
             ?: loadFromPrefsSet(ALLOWED_SCHEMES_KEY)
             ?: emptySet()

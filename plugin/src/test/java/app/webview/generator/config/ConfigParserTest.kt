@@ -71,7 +71,7 @@ class ConfigParserTest {
         app:
           name: Test App
           applicationId: app.webview.test
-          versionName: 1.0
+          versionName: '1.0'
           versionCode: 1
 
         site:
@@ -157,12 +157,12 @@ class ConfigParserTest {
 
             assertTrue(config.webView.javaScriptEnabled)
             assertTrue(config.webView.domStorageEnabled)
-            assertTrue(config.webView.databaseEnabled)
+            assertFalse(config.webView.databaseEnabled)
             assertFalse(config.webView.enableDownloads)
             assertFalse(config.webView.allowFileAccess)
             assertFalse(config.webView.allowContentAccess)
             assertEquals("never", config.webView.mixedContentMode)
-            assertTrue(config.webView.safeBrowsing)
+            assertFalse(config.webView.safeBrowsing)
             assertFalse(config.webView.allowThirdPartyCookies)
             assertTrue(config.webView.mediaPlaybackRequiresUserGesture)
 
@@ -252,7 +252,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
             """.trimIndent()
 
@@ -317,7 +317,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -336,7 +336,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -362,7 +362,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -418,7 +418,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -437,7 +437,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -473,7 +473,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -496,7 +496,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -519,7 +519,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -541,7 +541,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -564,7 +564,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -598,7 +598,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -613,12 +613,12 @@ class ConfigParserTest {
         }
 
         @Test
-        fun `string "null" treated as null`() {
+        fun `quoted null remains a string`() {
             val yaml = """
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -628,8 +628,7 @@ class ConfigParserTest {
                   enabled: false
                   registrationEndpoint: "null"
             """.trimIndent()
-            val config = ConfigParser.parse(yaml)
-            assertNull(config.pushNotifications.registrationEndpoint)
+            assertEquals("null", ConfigParser.parse(yaml).pushNotifications.registrationEndpoint)
         }
 
         @Test
@@ -638,7 +637,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -653,20 +652,19 @@ class ConfigParserTest {
         }
 
         @Test
-        fun `versionCode parsed from long value`() {
+        fun `versionCode rejects values outside integer range`() {
             val yaml = """
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 99999999999
                 site:
                   startUrl: https://example.com/
                   allowedOrigins:
                     - https://example.com
             """.trimIndent()
-            val config = ConfigParser.parse(yaml)
-            assertEquals(99999999999.toInt(), config.app.versionCode)
+            kotlin.test.assertFailsWith<IllegalArgumentException> { ConfigParser.parse(yaml) }
         }
 
         @Test
@@ -675,7 +673,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/
@@ -695,7 +693,7 @@ class ConfigParserTest {
                 app:
                   name: Test
                   applicationId: app.webview.test
-                  versionName: 1.0
+                  versionName: '1.0'
                   versionCode: 1
                 site:
                   startUrl: https://example.com/

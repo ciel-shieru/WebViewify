@@ -9,7 +9,7 @@ package app.webview.security
 
 import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class ManifestSecurityTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -34,7 +34,7 @@ class ManifestSecurityTest {
         )
 
     private val applicationInfo
-        get() = packageInfo.applicationInfo
+        get() = requireNotNull(packageInfo.applicationInfo)
 
     @Test
     fun testNoPermissionsInBaseManifest() {
@@ -76,7 +76,7 @@ class ManifestSecurityTest {
 
     @Test
     fun testNoSharedUserId() {
-        val sharedUid = applicationInfo.sharedUserId
+        val sharedUid = packageInfo.sharedUserId
         assertTrue("App must not declare sharedUserId (should be null or empty)",
             sharedUid == null || sharedUid.isEmpty())
     }
@@ -142,7 +142,7 @@ class ManifestSecurityTest {
         val mainActivity = activities.find { it.name.contains("MainActivity") }
         assertNotNull("MainActivity must be declared in manifest", mainActivity)
 
-        val exported = mainActivity.exported
+        val exported = requireNotNull(mainActivity).exported
         assertTrue("MainActivity must be exported (it's the launcher)", exported)
     }
 

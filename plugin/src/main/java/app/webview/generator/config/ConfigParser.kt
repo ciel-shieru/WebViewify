@@ -1,50 +1,118 @@
 package app.webview.generator.config
 
 import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
 import java.io.Reader
+import java.io.StringReader
+import org.yaml.snakeyaml.nodes.Node
+import org.yaml.snakeyaml.nodes.MappingNode
+import org.yaml.snakeyaml.nodes.SequenceNode
+import org.yaml.snakeyaml.nodes.Tag
 
 object ConfigParser {
 
-    private val REMOVED_KEYS = setOf("appLinks", "customTabs")
+    private const val MAX_CONFIG_CHARS = 1_000_000
 
-    fun parse(file: File): WebViewAppConfig {
-        val content = file.readText()
-        checkNoRemovedKeysInContent(content)
-        val yaml = Yaml()
-        val root = yaml.load(content) as? Map<*, *>
-            ?: throw IllegalArgumentException("Config file is empty or not a mapping: ${file.path}")
-        return parseConfig(root)
-    }
+    fun parse(file: File): WebViewAppConfig = file.reader(Charsets.UTF_8).use { parse(it) }
 
     fun parse(reader: Reader): WebViewAppConfig {
-        val content = reader.readText()
-        checkNoRemovedKeysInContent(content)
-        val yaml = Yaml()
-        val root = yaml.load(content) as? Map<*, *>
-            ?: throw IllegalArgumentException("Config is empty or not a mapping")
-        return parseConfig(root)
+        val content = StringBuilder()
+        val buffer = CharArray(8192)
+        while (true) {
+            val n = reader.read(buffer)
+            if (n < 0) break
+            require(content.length + n <= MAX_CONFIG_CHARS) { "Config exceeds size limit" }
+            content.append(buffer, 0, n)
+        }
+        return parse(content.toString())
     }
 
     fun parse(content: String): WebViewAppConfig {
-        checkNoRemovedKeysInContent(content)
-        val yaml = Yaml()
-        val root = yaml.load(content) as? Map<*, *>
+        require(content.length <= MAX_CONFIG_CHARS) { "Config exceeds size limit" }
+        val node = safeYaml().compose(StringReader(content))
+        if (node != null) checkNode(node, java.util.IdentityHashMap())
+        val root = safeYaml().load(content) as? Map<*, *>
             ?: throw IllegalArgumentException("Config is empty or not a mapping")
+        checkAcyclic(root, java.util.IdentityHashMap(), java.util.IdentityHashMap())
         return parseConfig(root)
     }
 
-    private fun checkNoRemovedKeysInContent(content: String) {
-        for (key in REMOVED_KEYS) {
-            if (content.contains("$key:") || content.contains(" $key:")) {
-                throw IllegalArgumentException(
-                    "'$key' has been removed; see ADR-0006. Use 'passkeys.enabled' for in-WebView authentication."
-                )
+    private fun checkNode(node: Node, visited: java.util.IdentityHashMap<Node, Boolean>) {
+        if (visited.put(node, true) != null) return
+        require(node.tag != Tag.MERGE) { "YAML merge keys are not supported" }
+        when (node) {
+            is MappingNode -> {
+                require(node.value.size <= 10_000) { "YAML mapping exceeds size limit" }
+                node.value.forEach { checkNode(it.keyNode, visited); checkNode(it.valueNode, visited) }
+            }
+            is SequenceNode -> {
+                require(node.value.size <= 10_000) { "YAML sequence exceeds size limit" }
+                node.value.forEach { checkNode(it, visited) }
+            }
+        }
+    }
+
+    private fun checkAcyclic(value: Any?, active: java.util.IdentityHashMap<Any, Boolean>, visited: java.util.IdentityHashMap<Any, Boolean>) {
+        if (value !is Map<*, *> && value !is List<*>) return
+        require(!active.containsKey(value)) { "Recursive YAML aliases are not allowed" }
+        if (visited.containsKey(value)) return
+        active[value] = true
+        when (value) {
+            is Map<*, *> -> value.forEach { (k, v) -> checkAcyclic(k, active, visited); checkAcyclic(v, active, visited) }
+            is List<*> -> value.forEach { checkAcyclic(it, active, visited) }
+        }
+        active.remove(value)
+        visited[value] = true
+    }
+
+    private fun safeYaml(): Yaml {
+        val options = LoaderOptions().apply {
+            isAllowDuplicateKeys = false
+            allowRecursiveKeys = false
+            maxAliasesForCollections = 20
+            codePointLimit = 1_000_000
+            nestingDepthLimit = 30
+        }
+        return Yaml(SafeConstructor(options))
+    }
+
+    private val keys = mapOf(
+        "root" to setOf("app", "site", "webView", "permissions", "pushNotifications", "passkeys", "nativeUi", "signing", "branding"),
+        "app" to setOf("name", "applicationId", "versionName", "versionCode"),
+        "site" to setOf("startUrl", "allowedOrigins", "allowedSchemes", "subresourceOrigins", "subresourceBlockSilence"),
+        "webView" to setOf("javaScriptEnabled", "domStorageEnabled", "databaseEnabled", "enableDownloads", "allowFileAccess", "allowContentAccess", "mixedContentMode", "safeBrowsing", "allowThirdPartyCookies", "mediaPlaybackRequiresUserGesture", "zoom", "allowThirdPartyCookiesJustification", "enableDownloadsJustification", "mixedContentJustification"),
+        "pushNotifications" to setOf("enabled", "mode", "provider", "nativeProvider", "registrationEndpoint", "allowedOrigins"),
+        "passkeys" to setOf("enabled", "relyingPartyId"),
+        "nativeUi" to setOf("topBar", "pullToRefresh", "offlineScreen", "pipEnabled", "clearDataAffordance", "systemBarGradient", "backgroundActivity", "restoreLastUrlAfterClose", "defaultZoom", "defaultFullscreen"),
+        "defaultZoom" to setOf("vertical", "horizontal"), "defaultFullscreen" to setOf("vertical", "horizontal"),
+        "signing" to setOf("keyAlias"), "branding" to setOf("icon")
+    )
+
+    private fun checkKeys(map: Map<*, *>, section: String) {
+        val allowed = keys.getValue(section)
+        map.forEach { (key, value) ->
+            if (key == "appLinks" || key == "customTabs") throw IllegalArgumentException("'$key' has been removed; see ADR-0006")
+            require(key is String && key in allowed) { "Unknown key in $section: $key" }
+            val nullable = mapOf(
+                "site" to setOf("subresourceOrigins", "subresourceBlockSilence"),
+                "webView" to setOf("allowThirdPartyCookiesJustification", "enableDownloadsJustification", "mixedContentJustification"),
+                "pushNotifications" to setOf("registrationEndpoint"), "passkeys" to setOf("relyingPartyId"),
+                "nativeUi" to setOf("defaultZoom", "defaultFullscreen"),
+                "defaultZoom" to setOf("vertical", "horizontal"), "defaultFullscreen" to setOf("vertical", "horizontal"),
+                "signing" to setOf("keyAlias"), "branding" to setOf("icon")
+            )
+            require(value != null || key in nullable[section].orEmpty()) { "$section.$key cannot be null" }
+            if (key in keys && key != "root" && value != null) {
+                require(value is Map<*, *>) { "$key must be a mapping" }
+                checkKeys(value, key)
             }
         }
     }
 
     private fun parseConfig(root: Map<*, *>): WebViewAppConfig {
+        checkKeys(root, "root")
         val appMap = castMap(root["app"]) ?: throw IllegalArgumentException("'app' section is required")
         val siteMap = castMap(root["site"]) ?: throw IllegalArgumentException("'site' section is required")
 
@@ -101,25 +169,27 @@ object ConfigParser {
         return WebViewConfig(
             javaScriptEnabled = castBoolOrNull(map["javaScriptEnabled"]) ?: true,
             domStorageEnabled = castBoolOrNull(map["domStorageEnabled"]) ?: true,
-            databaseEnabled = castBoolOrNull(map["databaseEnabled"]) ?: true,
+            databaseEnabled = castBoolOrNull(map["databaseEnabled"]) ?: false,
             enableDownloads = castBoolOrNull(map["enableDownloads"]) ?: false,
             allowFileAccess = castBoolOrNull(map["allowFileAccess"]) ?: false,
             allowContentAccess = castBoolOrNull(map["allowContentAccess"]) ?: false,
             mixedContentMode = castStringOrNull(map["mixedContentMode"]) ?: "never",
-            safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: true,
+            safeBrowsing = castBoolOrNull(map["safeBrowsing"]) ?: false,
             allowThirdPartyCookies = castBoolOrNull(map["allowThirdPartyCookies"]) ?: false,
             mediaPlaybackRequiresUserGesture = castBoolOrNull(map["mediaPlaybackRequiresUserGesture"]) ?: true,
             zoom = castBoolOrNull(map["zoom"]) ?: true,
             allowThirdPartyCookiesJustification = castStringOrNull(map["allowThirdPartyCookiesJustification"]),
-            enableDownloadsJustification = castStringOrNull(map["enableDownloadsJustification"])
+            enableDownloadsJustification = castStringOrNull(map["enableDownloadsJustification"]),
+            mixedContentJustification = castStringOrNull(map["mixedContentJustification"])
         )
     }
 
     private fun parsePushNotificationsConfig(map: Map<*, *>?): PushNotificationsConfig {
         if (map == null) return PushNotificationsConfig()
+        val provider = castStringOrNull(map["provider"])
         return PushNotificationsConfig(
             enabled = castBoolOrNull(map["enabled"]) ?: false,
-            mode = castStringOrNull(map["mode"]) ?: castStringOrNull(map["provider"]) ?: "none",
+            mode = castStringOrNull(map["mode"]) ?: provider ?: "none",
             nativeProvider = castStringOrNull(map["nativeProvider"]) ?: "none",
             registrationEndpoint = castStringOrNull(map["registrationEndpoint"]),
             allowedOrigins = castListOrNull(map["allowedOrigins"])
@@ -192,33 +262,27 @@ object ConfigParser {
 
     private fun castStringNotNull(value: Any?): String {
         checkNotNull(value) { "Expected String but got null" }
-        return value.toString()
+        return value as? String ?: throw IllegalArgumentException("Expected String")
     }
 
     private fun castStringOrNull(value: Any?): String? {
-        if (value == null || value == "null" || value == "~") return null
-        return value.toString()
+        if (value == null) return null
+        return value as? String ?: throw IllegalArgumentException("Expected String")
     }
 
     private fun castIntNotNull(value: Any?): Int {
         checkNotNull(value) { "Expected Int but got null" }
-        return if (value is Int) value
-        else if (value is Number) value.toInt()
-        else value.toString().toInt()
+        return value as? Int ?: throw IllegalArgumentException("Expected Int")
     }
 
     private fun castIntOrNull(value: Any?): Int? {
-        if (value == null || value == "null" || value == "~") return null
-        return if (value is Int) value
-        else if (value is Number) value.toInt()
-        else value.toString().toIntOrNull()
+        if (value == null) return null
+        return value as? Int ?: throw IllegalArgumentException("Expected Int")
     }
 
     private fun castBoolOrNull(value: Any?): Boolean? {
         if (value == null) return null
-        return if (value is Boolean) value
-        else if (value is String) value.toBoolean()
-        else throw IllegalArgumentException("Expected Boolean but got ${value.javaClass.simpleName}")
+        return value as? Boolean ?: throw IllegalArgumentException("Expected Boolean")
     }
 
     private fun castListNotNull(value: Any?): List<*> {
@@ -228,6 +292,7 @@ object ConfigParser {
     }
 
     private fun castListOrNull(value: Any?): List<*>? {
-        return value as? List<*>
+        if (value == null) return null
+        return value as? List<*> ?: throw IllegalArgumentException("Expected List")
     }
 }

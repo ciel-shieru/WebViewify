@@ -18,14 +18,14 @@
         },
         "permissions": {
             "type": "array",
-            "description": "Opt-in Android permissions; shorthand names (internet, camera, …) or literal android.permission.* strings",
+            "description": "Opt-in Android permissions using supported shorthand names only",
             "items": {
                 "type": "string"
             }
         },
         "pushNotifications": {
             "$ref": "#/$defs/app.webview.generator.config.PushNotificationsConfig",
-            "description": "Push notification integration (web-push or native provider)"
+            "description": "Reserved push settings; push delivery is not implemented"
         },
         "passkeys": {
             "$ref": "#/$defs/app.webview.generator.config.PasskeysConfig",
@@ -64,11 +64,14 @@
                 },
                 "versionName": {
                     "type": "string",
-                    "description": "Human-readable version string (semantic versioning, e.g. 1.0.0)"
+                    "description": "Human-readable version string (semantic versioning, e.g. 1.0.0)",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"
                 },
                 "versionCode": {
                     "type": "integer",
-                    "description": "Monotonically increasing integer for Android version management"
+                    "description": "Monotonically increasing integer for Android version management",
+                    "minimum": 1,
+                    "maximum": 2100000000
                 }
             },
             "required": [
@@ -146,7 +149,7 @@
                 "databaseEnabled": {
                     "type": "boolean",
                     "description": "Enable WebSQL database support",
-                    "default": true
+                    "default": false
                 },
                 "enableDownloads": {
                     "type": "boolean",
@@ -171,7 +174,7 @@
                 "safeBrowsing": {
                     "type": "boolean",
                     "description": "Enable Safe Browsing via the WebView provider",
-                    "default": true
+                    "default": false
                 },
                 "allowThirdPartyCookies": {
                     "type": "boolean",
@@ -201,6 +204,13 @@
                         "null"
                     ],
                     "description": "Text justification (minimum 10 characters, no sentinels) required when enableDownloads is true"
+                },
+                "mixedContentJustification": {
+                    "type": [
+                        "string",
+                        "null"
+                    ],
+                    "description": "Substantive justification required for mixed-content modes other than never"
                 }
             },
             "required": [],
@@ -212,13 +222,17 @@
             "properties": {
                 "enabled": {
                     "type": "boolean",
-                    "description": "Enable push notification system in the app",
+                    "description": "Push delivery is not implemented; enabled must be false",
                     "default": false
                 },
                 "mode": {
                     "type": "string",
-                    "description": "Delivery mode; one of: none (disabled), web-push (Web Push API), native (system push via provider)",
+                    "description": "Reserved delivery mode; web-push and native transports are not implemented",
                     "default": "none"
+                },
+                "provider": {
+                    "type": "string",
+                    "description": "Legacy alias for mode; mode takes precedence when both are provided"
                 },
                 "nativeProvider": {
                     "type": "string",

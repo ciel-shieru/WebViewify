@@ -39,7 +39,7 @@ data class WebViewConfig(
     @Description("Enable DOM and local storage APIs")
     val domStorageEnabled: Boolean = true,
     @Description("Enable WebSQL database support")
-    val databaseEnabled: Boolean = true,
+    val databaseEnabled: Boolean = false,
     @Description("Allow file downloads; requires enableDownloadsJustification when true")
     val enableDownloads: Boolean = false,
     @Description("Permit navigation to file:// URLs")
@@ -49,7 +49,7 @@ data class WebViewConfig(
     @Description("Mixed content policy; one of: never (block all), always (allow all), compatibility (allow over HTTPS)")
     val mixedContentMode: String = "never",
     @Description("Enable Safe Browsing via the WebView provider")
-    val safeBrowsing: Boolean = true,
+    val safeBrowsing: Boolean = false,
     @Description("Allow third-party cookies; requires allowThirdPartyCookiesJustification when true")
     val allowThirdPartyCookies: Boolean = false,
     @Description("Require user gesture for media playback (blocks autoplay)")
@@ -59,15 +59,17 @@ data class WebViewConfig(
     @Description("Text justification (minimum 10 characters, no sentinels) required when allowThirdPartyCookies is true")
     val allowThirdPartyCookiesJustification: String? = null,
     @Description("Text justification (minimum 10 characters, no sentinels) required when enableDownloads is true")
-    val enableDownloadsJustification: String? = null
+    val enableDownloadsJustification: String? = null,
+    @Description("Substantive justification required for mixed-content modes other than never")
+    val mixedContentJustification: String? = null
 )
 
 @Description("Push notification integration settings")
 @Schema
 data class PushNotificationsConfig(
-    @Description("Enable push notification system in the app")
+    @Description("Push delivery is not implemented; enabled must be false")
     val enabled: Boolean = false,
-    @Description("Delivery mode; one of: none (disabled), web-push (Web Push API), native (system push via provider)")
+    @Description("Reserved delivery mode; web-push and native transports are not implemented")
     val mode: String = "none",
     @Description("Non-GMS native provider; one of: none, unifiedpush (GMS providers like fcm are rejected)")
     val nativeProvider: String = "none",
@@ -152,9 +154,9 @@ data class WebViewAppConfig(
     val site: SiteConfig,
     @Description("WebView hardening: JavaScript, storage, security, media, and zoom controls")
     val webView: WebViewConfig = WebViewConfig(),
-    @Description("Opt-in Android permissions; shorthand names (internet, camera, …) or literal android.permission.* strings")
+    @Description("Opt-in Android permissions using supported shorthand names only")
     val permissions: List<String> = emptyList(),
-    @Description("Push notification integration (web-push or native provider)")
+    @Description("Reserved push settings; push delivery is not implemented")
     val pushNotifications: PushNotificationsConfig = PushNotificationsConfig(),
     @Description("Passkey / WebAuthn via Android Credential Manager")
     val passkeys: PasskeysConfig = PasskeysConfig(),

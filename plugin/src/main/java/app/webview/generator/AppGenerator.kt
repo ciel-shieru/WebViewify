@@ -4,6 +4,7 @@ import app.webview.generator.config.WebViewAppConfig
 import java.awt.Image
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
 import javax.imageio.ImageIO
 
 class AppGenerator(
@@ -13,86 +14,51 @@ class AppGenerator(
 ) {
 
     fun generate(config: WebViewAppConfig, slug: String): File {
-        val generatedDir = File(projectRoot, "generated/$slug")
-        val appId = config.app.applicationId
+        require(Regex("[a-z][a-z0-9_-]*").matches(slug)) { "Invalid app directory name" }
+        val generatedRoot = File(projectRoot, "generated")
+        require(!Files.isSymbolicLink(generatedRoot.toPath())) { "Generated root must not be a symbolic link" }
+        val generatedDir = File(generatedRoot, slug)
+        require(!Files.isSymbolicLink(generatedDir.toPath())) { "Generated directory must not be a symbolic link" }
 
         // Ensure generated directory exists
         if (!generatedDir.exists()) {
             generatedDir.mkdirs()
         }
 
-        logger.lifecycle("Generating $slug: $generatedDir")
-        generateBuildGradle(generatedDir, config, slug)
-        logger.lifecycle("  -> build.gradle.kts generated")
-        generateStringsXml(generatedDir, config)
-        logger.lifecycle("  -> strings.xml generated")
-        generateManifest(generatedDir, config)
-        logger.lifecycle("  -> AndroidManifest.xml generated")
-        generateAppConfigKt(generatedDir, config)
-        logger.lifecycle("  -> AppConfig.kt generated")
-        copySharedResources(generatedDir, config)
-        logger.lifecycle("  -> shared resources copied")
-        copyBrandingResources(generatedDir, config)
-        logger.lifecycle("  -> branding resources copied")
-        copySourceFiles(generatedDir)
-        logger.lifecycle("  -> source files copied")
-
-        return generatedDir
-    }
-
-    private fun generateBuildGradle(dir: File, config: WebViewAppConfig, slug: String) {
-        val appId = config.app.applicationId
-        val slugName = appId.substringAfterLast(".", slug)
-        generateBuildGradleInline(dir, config, slug, slugName, appId)
-    }
-
-    private fun generateBuildGradleInline(dir: File, config: WebViewAppConfig, slug: String, slugName: String, appId: String) {
-        val buildFile = File(dir, "build.gradle.kts")
-        val proguardPath = projectRoot.resolve("code/app/proguard-rules.pro").absolutePath
-
-        val content = resolveTemplate(
-            rootDir = projectRoot,
-            appId = appId,
-            versionCode = config.app.versionCode,
-            versionName = config.app.versionName,
-            slugName = slugName,
-            keyAliasFallbackValue = " ?: \"${config.signing.keyAlias}\"",
-            proguardPath = proguardPath,
-            generateDependencyBlock = false
-        )
-
-        buildFile.writeText(content)
-    }
-
-    private fun resolveTemplate(
-        rootDir: File,
-        appId: String,
-        versionCode: Int,
-        versionName: String,
-        slugName: String,
-        keyAliasFallbackValue: String,
-        proguardPath: String,
-        generateDependencyBlock: Boolean
-    ): String {
-        val template = rootDir.resolve("templates/build.gradle.kts.template").readText()
-        val generateDependency = if (generateDependencyBlock) {
-            """tasks.configureEach {
-    if (name !in listOf("cleanBeforeAssemble", "cleanApkName_${slugName}")) {
-        dependsOn(":generateWebViewApps")
-    }
-}
-"""
-        } else {
-            ""
+        Files.walk(generatedDir.toPath()).use { paths ->
+            require(paths.noneMatch { Files.isSymbolicLink(it) }) { "Generated output must not contain symbolic links" }
+        }
+        Branding.validate(projectRoot, slug, config.branding.icon)
+        val stage = Files.createTempDirectory(generatedDir.toPath(), ".webviewify-stage-").toFile()
+        val target = File(generatedDir, "src").toPath()
+        val backup = File(stage, "previous-src").toPath()
+        var preserveStage = false
+        try {
+            generateStringsXml(stage, config)
+            generateManifest(stage, config)
+            generateAppConfigKt(stage, config)
+            copySharedResources(stage, config)
+            copyBrandingResources(stage, config, slug)
+            copySourceFiles(stage)
+            val stagedSource = File(stage, "src").toPath()
+            val hadPrevious = Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            if (hadPrevious) Files.move(target, backup)
+            try {
+                Files.move(stagedSource, target)
+            } catch (e: Exception) {
+                if (hadPrevious) {
+                    try { Files.move(backup, target) } catch (rollback: Exception) {
+                        preserveStage = true
+                        e.addSuppressed(rollback)
+                    }
+                }
+                throw e
+            }
+        } finally {
+            if (!preserveStage) check(stage.deleteRecursively()) { "Could not remove generation staging directory" }
         }
 
-        return template.replace("{{GENERATE_DEPENDENCY}}", generateDependency)
-            .replace("{{APP_ID}}", appId)
-            .replace("{{VERSION_CODE}}", versionCode.toString())
-            .replace("{{VERSION_NAME}}", versionName)
-            .replace("{{SLUG_NAME}}", slugName)
-            .replace("{{KEY_ALIAS_FALLBACK}}", keyAliasFallbackValue)
-            .replace("{{PROGUARD_PATH}}", proguardPath)
+        return generatedDir
     }
 
     private fun generateStringsXml(dir: File, config: WebViewAppConfig) {
@@ -101,7 +67,7 @@ class AppGenerator(
 
         val content = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">${escapeXml(config.app.name)}</string>
+    <string name="app_name">${escapeXml(escapeAndroidString(config.app.name))}</string>
     <string name="start_url">${escapeXml(config.site.startUrl)}</string>
     <string name="clear_site_data">Clear site data</string>
     <string name="clear_site_data_confirm_title">Clear site data?</string>
@@ -125,25 +91,34 @@ class AppGenerator(
         val content = generator.generate(config)
 
         File(manifestDir, "AndroidManifest.xml").writeText(content)
+        // Keep profile installation through AndroidX Startup, but omit the
+        // exported shell tooling receiver from production artifacts.
+        val releaseDir = File(dir, "src/release").apply { mkdirs() }
+        File(releaseDir, "AndroidManifest.xml").writeText("""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" tools:node="remove" />
+    </application>
+</manifest>""")
     }
 
     private fun generateAppConfigKt(dir: File, config: WebViewAppConfig) {
         val javaDir = File(dir, "src/main/java/app/webview/config")
         javaDir.mkdirs()
 
-        val origins = config.site.allowedOrigins.joinToString(", ") { "\"$it\"" }
-        val schemes = if (config.site.allowedSchemes.isEmpty()) "" else config.site.allowedSchemes.joinToString(", ") { "\"$it\"" }
+        val origins = config.site.allowedOrigins.joinToString(", ") { "\"${escapeKotlin(it)}\"" }
+        val schemes = if (config.site.allowedSchemes.isEmpty()) "" else config.site.allowedSchemes.joinToString(", ") { "\"${escapeKotlin(it)}\"" }
 
         // ADR-0026: three-state semantics for subresource filtering
         val subresourceOriginsExpr = when {
             config.site.subresourceOrigins == null -> "val SUBRESOURCE_ORIGINS: List<String>? = null"
             config.site.subresourceOrigins.isEmpty() -> "val SUBRESOURCE_ORIGINS = emptyList<String>()"
-            else -> "val SUBRESOURCE_ORIGINS = listOf(${config.site.subresourceOrigins!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+            else -> "val SUBRESOURCE_ORIGINS = java.util.Collections.unmodifiableList(listOf(${config.site.subresourceOrigins!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }}))"
         }
         val subresourceSilenceExpr = when {
             config.site.subresourceBlockSilence == null -> "val SUBRESOURCE_BLOCK_SILENCE: List<String>? = null"
             config.site.subresourceBlockSilence.isEmpty() -> "val SUBRESOURCE_BLOCK_SILENCE = emptyList<String>()"
-            else -> "val SUBRESOURCE_BLOCK_SILENCE = listOf(${config.site.subresourceBlockSilence!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }})"
+            else -> "val SUBRESOURCE_BLOCK_SILENCE = java.util.Collections.unmodifiableList(listOf(${config.site.subresourceBlockSilence!!.joinToString(", ") { "\"${escapeKotlin(it)}\"" }}))"
         }
 
         val permissionsBlock = if (config.permissions.isEmpty()) {
@@ -156,7 +131,7 @@ class AppGenerator(
             }
         }
 
-        val pushOrigins = if (config.pushNotifications.allowedOrigins.isEmpty()) "" else config.pushNotifications.allowedOrigins.joinToString(", ") { "\"$it\"" }
+        val pushOrigins = if (config.pushNotifications.allowedOrigins.isEmpty()) "" else config.pushNotifications.allowedOrigins.joinToString(", ") { "\"${escapeKotlin(it)}\"" }
         val pushEndpointVal = if (config.pushNotifications.registrationEndpoint != null) {
             "\"${escapeKotlin(config.pushNotifications.registrationEndpoint)}\""
         } else {
@@ -168,12 +143,7 @@ class AppGenerator(
             "val PASSKEYS_RELYING_PARTY_ID: String? = null"
         }
 
-        val mixedContentModeExpr = when (config.webView.mixedContentMode) {
-            "never" -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
-            "always" -> "android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW"
-            "compatibility" -> "android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE"
-            else -> "android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW"
-        }
+        val mixedContentModeExpr = "\"${escapeKotlin(config.webView.mixedContentMode)}\""
 
         // F-11 / F-10 per ADR-0017: emit justification fields for audit-trail
         // visibility in release builds (logged once at onWebViewReady, then
@@ -198,12 +168,12 @@ object AppConfig {
     const val VERSION_CODE = ${config.app.versionCode}
 
     const val START_URL = "${escapeKotlin(config.site.startUrl)}"
-    val ALLOWED_ORIGINS = listOf($origins)
-    val ALLOWED_SCHEMES = setOf<String>($schemes)
+    val ALLOWED_ORIGINS = java.util.Collections.unmodifiableList(listOf($origins))
+    val ALLOWED_SCHEMES = java.util.Collections.unmodifiableSet(setOf<String>($schemes))
     $subresourceOriginsExpr
     $subresourceSilenceExpr
 
-    val PERMISSIONS = $permissionsBlock
+    val PERMISSIONS = java.util.Collections.unmodifiableList($permissionsBlock)
 
     val WEBVIEW_JAVASCRIPT_ENABLED = ${config.webView.javaScriptEnabled}
     val WEBVIEW_DOM_STORAGE_ENABLED = ${config.webView.domStorageEnabled}
@@ -223,7 +193,7 @@ object AppConfig {
     val PUSH_NOTIFICATIONS_MODE = "${escapeKotlin(config.pushNotifications.mode)}"
     val PUSH_NOTIFICATIONS_NATIVE_PROVIDER = "${escapeKotlin(config.pushNotifications.nativeProvider)}"
     val PUSH_NOTIFICATIONS_REGISTRATION_ENDPOINT: String? = $pushEndpointVal
-    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = listOf<String>($pushOrigins)
+    val PUSH_NOTIFICATIONS_ALLOWED_ORIGINS = java.util.Collections.unmodifiableList(listOf<String>($pushOrigins))
 
     val PASSKEYS_ENABLED = ${config.passkeys.enabled}
     $relyingPartyVal
@@ -250,10 +220,7 @@ object AppConfig {
     private fun copySharedResources(dir: File, config: WebViewAppConfig) {
         val sourceRes = File(sourcePath, "res")
         val targetRes = File(dir, "src/main/res")
-        if (!sourceRes.isDirectory) {
-            logger.error("Shared resource directory missing: $sourceRes — module will lack required resources (Mo-01)")
-            return
-        }
+        check(sourceRes.isDirectory) { "Shared resource directory is missing" }
 
         val hasCustomIcon = config.branding.icon != null
 
@@ -282,48 +249,56 @@ object AppConfig {
         }
     }
 
-    private fun copyBrandingResources(dir: File, config: WebViewAppConfig) {
+    private fun copyBrandingResources(dir: File, config: WebViewAppConfig, slug: String) {
         val iconPath = config.branding.icon
         if (iconPath.isNullOrEmpty()) return
 
-        val iconFile = File(iconPath)
-        if (!iconFile.isFile) {
-            logger.warn("Configured branding icon not found: $iconPath — fallback branding will be used (Mo-02)")
-            return
-        }
+        val iconFile = requireNotNull(Branding.validate(projectRoot, slug, iconPath)) { "Branding icon disappeared during generation" }
 
         val resDir = File(dir, "src/main/res")
-        val mipmapBase = File(resDir, "mipmap")
         val drawableDir = File(resDir, "drawable")
         drawableDir.mkdirs()
 
         val iconName = iconFile.nameWithoutExtension
-        val iconExtension = iconFile.name.substringAfterLast(".")
 
         val densityMap = mapOf(
-            "mdpi" to 1,
-            "hdpi" to 1.5,
-            "xhdpi" to 2,
-            "xxhdpi" to 3,
-            "xxxhdpi" to 4
+            "mdpi" to 48,
+            "hdpi" to 72,
+            "xhdpi" to 96,
+            "xxhdpi" to 144,
+            "xxxhdpi" to 192
         )
 
-        val originalImage = ImageIO.read(iconFile)
+        val input = ImageIO.createImageInputStream(iconFile) ?: throw IllegalArgumentException("Invalid branding icon")
+        val originalImage = input.use { stream ->
+            val readers = ImageIO.getImageReaders(stream)
+            require(readers.hasNext()) { "Invalid branding icon" }
+            val reader = readers.next()
+            try {
+                reader.input = stream
+                val width = reader.getWidth(0)
+                val height = reader.getHeight(0)
+                require(width in 1..2048 && height in 1..2048 && width.toLong() * height <= 4_194_304) { "Branding icon dimensions are too large" }
+                reader.read(0)
+            } finally {
+                reader.dispose()
+            }
+        }
         if (originalImage == null) {
             logger.warn("Branding icon not parseable: $iconPath — fallback branding will be used (Mo-02)")
             return
         }
 
-        densityMap.forEach { (density, scale) ->
-            val targetMipmap = File(mipmapBase, density)
+        densityMap.forEach { (density, size) ->
+            val targetMipmap = File(resDir, "mipmap-$density")
             targetMipmap.mkdirs()
 
-            val scaledIcon = File(targetMipmap, "${iconName}.${iconExtension}")
-            val scaledWidth = (originalImage.width * scale.toInt()).toInt()
-            val scaledHeight = (originalImage.height * scale.toInt()).toInt()
+            val scaledIcon = File(targetMipmap, "${iconName}.png")
+            val scaledWidth = size
+            val scaledHeight = size
             
             val scaledImage = originalImage.getScaledInstance(scaledWidth, scaledHeight, java.awt.Image.SCALE_SMOOTH)
-            val bufferedImage = java.awt.image.BufferedImage(scaledWidth, scaledHeight, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val bufferedImage = java.awt.image.BufferedImage(scaledWidth, scaledHeight, java.awt.image.BufferedImage.TYPE_INT_ARGB)
             val g2 = bufferedImage.createGraphics()
             g2.drawImage(scaledImage, 0, 0, null)
             g2.dispose()
@@ -341,12 +316,14 @@ object AppConfig {
         
         val imgWidth = originalImage.getWidth(null)
         val imgHeight = originalImage.getHeight(null)
-        val scaledWidth = drawableSize
-        val scaledHeight = (drawableSize * imgHeight / imgWidth).toInt()
+        val factor = minOf(drawableSize.toDouble() / imgWidth, drawableSize.toDouble() / imgHeight)
+        val scaledWidth = (imgWidth * factor).toInt().coerceAtLeast(1)
+        val scaledHeight = (imgHeight * factor).toInt().coerceAtLeast(1)
+        val xOffset = (drawableSize - scaledWidth) / 2
         val yOffset = (drawableSize - scaledHeight) / 2
         
         val scaledDrawableImage = originalImage.getScaledInstance(scaledWidth, scaledHeight, java.awt.Image.SCALE_SMOOTH)
-        g2d.drawImage(scaledDrawableImage, 0, yOffset, null)
+        g2d.drawImage(scaledDrawableImage, xOffset, yOffset, null)
         g2d.dispose()
         FileOutputStream(drawableIcon).use { out ->
             ImageIO.write(drawableBufferedImage, "png", out)
@@ -372,7 +349,7 @@ object AppConfig {
     private fun copySourceFiles(dir: File) {
         val sourceJavaDir = projectRoot.resolve("code/app/src/main/java")
         val targetJavaDir = File(dir, "src/main/java")
-        if (!sourceJavaDir.isDirectory) return
+        check(sourceJavaDir.isDirectory) { "Shared source directory is missing" }
 
         sourceJavaDir.listFiles()?.forEach { sourceEntry ->
             if (sourceEntry.isDirectory) {
@@ -396,6 +373,19 @@ object AppConfig {
         }
     }
 
+    private fun escapeAndroidString(s: String): String = buildString {
+        append('"')
+        for (c in s) append(when (c) {
+            '\\' -> "\\\\"
+            '"' -> "\\\""
+            '\n' -> "\\n"
+            '\t' -> "\\t"
+            '\r' -> "\\r"
+            else -> c.toString()
+        })
+        append('"')
+    }
+
     private fun escapeXml(s: String): String {
         return s.replace("&", "&amp;")
             .replace("<", "&lt;")
@@ -404,9 +394,15 @@ object AppConfig {
             .replace("'", "&apos;")
     }
 
-    private fun escapeKotlin(s: String): String {
-        return s.replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("\$", "\\$")
+    private fun escapeKotlin(s: String): String = buildString {
+        for (c in s) append(when (c) {
+            '\\' -> "\\\\"
+            '"' -> "\\\""
+            '$' -> "\\$"
+            '\n' -> "\\n"
+            '\r' -> "\\r"
+            '\t' -> "\\t"
+            else -> if (c.code < 0x20 || c == '\u2028' || c == '\u2029') "\\u%04x".format(c.code) else c.toString()
+        })
     }
 }

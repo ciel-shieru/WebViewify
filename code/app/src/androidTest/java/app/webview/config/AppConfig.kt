@@ -33,7 +33,7 @@ object AppConfig {
 
     const val WEBVIEW_JAVASCRIPT_ENABLED: Boolean = true
     const val WEBVIEW_DOM_STORAGE_ENABLED: Boolean = true
-    const val WEBVIEW_DATABASE_ENABLED: Boolean = true
+    const val WEBVIEW_DATABASE_ENABLED: Boolean = false
     const val WEBVIEW_ENABLE_DOWNLOADS: Boolean = false
     const val WEBVIEW_ALLOW_FILE_ACCESS: Boolean = false
     const val WEBVIEW_ALLOW_CONTENT_ACCESS: Boolean = false

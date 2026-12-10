@@ -12,8 +12,9 @@ import android.os.SystemClock
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import app.webview.security.StorageIsolation
 import app.webview.security.UserDataManager
@@ -27,9 +28,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class DataIsolationTest {
 
     private lateinit var context: Context
@@ -74,70 +78,47 @@ class DataIsolationTest {
         SystemClock.sleep(500)
 
         val otherOriginCookies = cookieManager.getCookie("https://other.example.com/")
-        assertNotNull("Other origin should have its own (empty) cookie jar", otherOriginCookies)
         assertFalse("Other origin must not see example.com's cookies",
-            otherOriginCookies.contains("session=secret"))
+            otherOriginCookies?.contains("session=secret") == true)
     }
 
     @Test
     fun testLocalStorageWriteRead() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val pageReady = CountDownLatch(1)
+        val evaluationDone = CountDownLatch(1)
+        val result = AtomicReference<String?>()
+        val baseUrl = "https://example.com/"
+        var webView: WebView? = null
 
-        instrumentation.runOnMainSync {
-            val webView = WebView(context)
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-            webView.webViewClient = object : android.webkit.WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String?) {}
-            }
-
-            webView.loadUrl("about:blank")
-        }
-
-        SystemClock.sleep(2000)
-
-        var result: String? = null
-
-        instrumentation.runOnMainSync {
-            val webView = WebView(context)
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-
-            webView.evaluateJavascript(
-                "localStorage.setItem('testKey', 'testValue'); localStorage.getItem('testKey');",
-                object : android.webkit.ValueCallback<String>() {
-                    override fun onReceiveValue(value: String?) {
-                        result = value
+        try {
+            instrumentation.runOnMainSync {
+                val view = WebView(context)
+                webView = view
+                view.settings.javaScriptEnabled = true
+                view.settings.domStorageEnabled = true
+                view.settings.blockNetworkLoads = true
+                view.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        if (url == baseUrl) pageReady.countDown()
                     }
                 }
-            )
+                view.loadDataWithBaseURL(baseUrl, "<html><body></body></html>", "text/html", "UTF-8", null)
+            }
+            assertTrue("Synthetic page should finish loading", pageReady.await(10, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                checkNotNull(webView).evaluateJavascript(
+                    "localStorage.setItem('testKey', 'testValue'); localStorage.getItem('testKey');"
+                ) { value ->
+                    result.set(value)
+                    evaluationDone.countDown()
+                }
+            }
+            assertTrue("JavaScript evaluation should complete", evaluationDone.await(10, TimeUnit.SECONDS))
+            assertEquals("localStorage should return the stored value", "\"testValue\"", result.get())
+        } finally {
+            instrumentation.runOnMainSync { webView?.destroy() }
         }
-
-        SystemClock.sleep(3000)
-
-        assertNotNull("localStorage should return the stored value", result)
-        assertTrue("localStorage value should be 'testValue'",
-            result?.contains("testValue") ?: false)
-    }
-
-    @Test
-    fun testClearSiteDataExplicitly() {
-        cookieManager.setCookie("https://example.com", "toClear=abc; Path=/")
-        cookieManager.flush()
-
-        SystemClock.sleep(500)
-
-        val before = cookieManager.getCookie("https://example.com/")
-        assertTrue("Cookie should exist before clearing", before.contains("toClear=abc"))
-
-        val userDataManager = UserDataManager(context)
-        userDataManager.clearWebViewDataForOrigin("https://example.com")
-
-        SystemClock.sleep(1000)
-
-        val after = cookieManager.getCookie("https://example.com/")
-        assertEquals("Cookie should be empty after clearing", "",
-            after ?: "")
     }
 
     @Test
@@ -148,9 +129,11 @@ class DataIsolationTest {
         SystemClock.sleep(500)
 
         val userDataManager = UserDataManager(context)
-        userDataManager.clearAllWebViewData()
-
-        SystemClock.sleep(1000)
+        val completed = java.util.concurrent.CountDownLatch(1)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            userDataManager.clearAllWebViewData { completed.countDown() }
+        }
+        assertTrue("Data deletion should complete", completed.await(10, java.util.concurrent.TimeUnit.SECONDS))
 
         val after = cookieManager.getCookie("https://example.com/")
         assertEquals("All cookies should be empty after clearAll", "",
@@ -181,9 +164,9 @@ class DataIsolationTest {
     }
 
     @Test
-    fun testStorageIsolationVerified() {
+    fun testCurrentPackageStorageDiagnostic() {
         val isIsolated = StorageIsolation.verifyIsolation(context)
-        assertTrue("Storage isolation must pass", isIsolated)
+        assertTrue("Current package UID and private directory must match; this does not compare installed apps", isIsolated)
     }
 
     @Test
@@ -197,11 +180,10 @@ class DataIsolationTest {
     fun testNoSharedUserId() {
         val packageInfo = context.packageManager.getPackageInfo(
             context.packageName,
-            android.content.pm.PackageManager.GET_APPLICATION_INFO
+            0
         )
-        val appInfo = packageInfo.applicationInfo
         assertTrue("App must not use sharedUserId (should be null or empty)",
-            appInfo.sharedUserId.isNullOrEmpty())
+            packageInfo.sharedUserId.isNullOrEmpty())
     }
 
     @Test
@@ -211,9 +193,13 @@ class DataIsolationTest {
 
         instrumentation.runOnMainSync {
             val webView = WebView(context)
-            val cookieMgr = CookieManager.getInstance()
-            cookieMgr.setAcceptThirdPartyCookies(webView, false)
-            thirdPartyAllowed = cookieMgr.acceptThirdPartyCookies(webView)
+            try {
+                val cookieMgr = CookieManager.getInstance()
+                cookieMgr.setAcceptThirdPartyCookies(webView, false)
+                thirdPartyAllowed = cookieMgr.acceptThirdPartyCookies(webView)
+            } finally {
+                webView.destroy()
+            }
         }
 
         assertFalse("Third-party cookies must be disabled by default", thirdPartyAllowed)

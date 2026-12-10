@@ -6,7 +6,7 @@ import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class ProcessDeathRecoveryE2ETest {
 
     private lateinit var context: Context
@@ -47,6 +47,7 @@ class ProcessDeathRecoveryE2ETest {
 
             val webView = WebView(context)
             webViewClient.setWebView(webView)
+            webViewClient.setNavigationReady(webView, true)
 
             webView.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
@@ -86,6 +87,7 @@ class ProcessDeathRecoveryE2ETest {
 
             val webView = WebView(context)
             webViewClient.setWebView(webView)
+            webViewClient.setNavigationReady(webView, true)
 
             var pageCount = 0
 
@@ -120,39 +122,16 @@ class ProcessDeathRecoveryE2ETest {
     }
 
     @Test
-    fun testSharedPreferencesSaveAndRestoreURL() {
-        val testUrl = "https://example.com/test-page"
-        val testScrollY = 1234
-
-        prefs.edit().apply {
-            putString("saved_url", testUrl)
-            putInt("saved_scroll_y", testScrollY)
-            apply()
-        }
-
-        val restoredUrl = prefs.getString("saved_url", null)
-        val restoredScrollY = prefs.getInt("saved_scroll_y", -1)
-
-        assertEquals("saved_url must be restored", testUrl, restoredUrl)
-        assertEquals("saved_scroll_y must be restored", testScrollY, restoredScrollY)
-    }
-
-    @Test
-    fun testSharedPreferencesClearAfterRecovery() {
-        prefs.edit().apply {
-            putString("saved_url", "https://example.com/")
-            putInt("saved_scroll_y", 100)
-            apply()
-        }
-
-        val editor = prefs.edit()
-        editor.remove("saved_url").remove("saved_scroll_y").apply()
-
-        val remainingUrl = prefs.getString("saved_url", null)
-        val remainingScrollY = prefs.getInt("saved_scroll_y", -1)
-
-        assertEquals("saved_url must be null after remove", null, remainingUrl)
-        assertEquals("saved_scroll_y must be -1 after remove", -1, remainingScrollY)
+    fun encryptedRecoveryRecordRoundTripsAndClears() {
+        val store = RecoveryUrlStore(context)
+        store.clear()
+        val url = "https://example.com/test-page"
+        store.save(url, 1234)
+        assertEquals(RecoveryUrlStore.Record(url, 1234), store.read())
+        val stored = context.getSharedPreferences("webview_recovery", Context.MODE_PRIVATE).getString("url", "")
+        assertFalse(stored.orEmpty().contains(url))
+        store.clear()
+        assertEquals(null, store.read())
     }
 
     @Test

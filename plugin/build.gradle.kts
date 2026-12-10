@@ -1,12 +1,13 @@
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 buildscript {
+    configurations.classpath { resolutionStrategy.activateDependencyLocking() }
     dependencies {
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.10")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
     }
 }
 
-val kotlinVersion = "2.4.10"
+val kotlinVersion = "2.4.21"
 
 plugins {
     id("java-library")
@@ -30,6 +31,7 @@ extensions.configure<KotlinJvmProjectExtension> {
     jvmToolchain {
         languageVersion.set(JavaLanguageVersion.of(21))
     }
+    sourceSets.getByName("main").kotlin.srcDir("../code/app/src/main/java/app/webview/origin")
     // -Xannotation-default-target=param-property is default in Kotlin 2.4+
 }
 
@@ -49,6 +51,10 @@ tasks.register("generateConfigSchema", JavaExec::class.java) {
 
 gradlePlugin {
     plugins {
+        create("webviewifySettings") {
+            id = "webviewify.settings"
+            implementationClass = "app.webview.generator.WebViewifySettingsPlugin"
+        }
         create("webviewify") {
             id = "webviewify"
             implementationClass = "app.webview.generator.WebViewifyPlugin"
@@ -61,6 +67,7 @@ val kotlinxSchemaVersion = "0.5.0"
 dependencies {
     api("org.yaml:snakeyaml:2.4")
     implementation(gradleApi())
+    implementation(libs.guava)
     implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinVersion")
 
     // kotlinx-schema: annotation definitions (runtime-retention, read by reflection generator)
@@ -84,11 +91,10 @@ publishing {
             }
         }
     }
-    repositories {
-        mavenLocal()
-    }
 }
 
 tasks.withType<Test> {
     useJUnitPlatform()
 }
+
+dependencyLocking { lockAllConfigurations() }

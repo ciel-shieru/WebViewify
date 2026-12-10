@@ -1,5 +1,6 @@
 package app.webview.generator.config
 
+import app.webview.generator.ConfigSchemaGenerator
 import kotlinx.schema.generator.json.JsonSchemaConfig
 import kotlinx.schema.generator.json.ReflectionClassJsonSchemaGenerator
 import kotlinx.serialization.json.Json
@@ -101,12 +102,12 @@ class ConfigSchemaGeneratorTest {
 
         eq(true, props.getJSONObject("javaScriptEnabled").getBoolean("default"))
         eq(true, props.getJSONObject("domStorageEnabled").getBoolean("default"))
-        eq(true, props.getJSONObject("databaseEnabled").getBoolean("default"))
+        eq(false, props.getJSONObject("databaseEnabled").getBoolean("default"))
         eq(false, props.getJSONObject("enableDownloads").getBoolean("default"))
         eq(false, props.getJSONObject("allowFileAccess").getBoolean("default"))
         eq(false, props.getJSONObject("allowContentAccess").getBoolean("default"))
         eq("never", props.getJSONObject("mixedContentMode").getString("default"))
-        eq(true, props.getJSONObject("safeBrowsing").getBoolean("default"))
+        eq(false, props.getJSONObject("safeBrowsing").getBoolean("default"))
         eq(false, props.getJSONObject("allowThirdPartyCookies").getBoolean("default"))
         eq(true, props.getJSONObject("mediaPlaybackRequiresUserGesture").getBoolean("default"))
         eq(true, props.getJSONObject("zoom").getBoolean("default"))
@@ -180,5 +181,20 @@ class ConfigSchemaGeneratorTest {
     fun `schema is valid json`() {
         // If we got this far, the JSONObject constructor didn't throw
         assertTrue(root.length() > 0)
+    }
+    @Test
+    fun `emitted schema matches tracked schema and includes parser constraints`() {
+        val output = java.nio.file.Files.createTempFile("webviewify-schema-", ".json").toFile()
+        try {
+            ConfigSchemaGenerator.main(arrayOf(output.absolutePath))
+            val tracked = java.io.File("../config-schema.json")
+            eq(tracked.readText(), output.readText())
+            val defs = JSONObject(output.readText()).getJSONObject("\$defs")
+            val app = defs.getJSONObject("app.webview.generator.config.AppConfig").getJSONObject("properties")
+            eq("^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$", app.getJSONObject("versionName").getString("pattern"))
+            eq(1, app.getJSONObject("versionCode").getInt("minimum"))
+            val push = defs.getJSONObject("app.webview.generator.config.PushNotificationsConfig").getJSONObject("properties")
+            eq("string", push.getJSONObject("provider").getString("type"))
+        } finally { output.delete() }
     }
 }

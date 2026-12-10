@@ -9,7 +9,7 @@ import android.os.SystemClock
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.filters.Large
+import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -19,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-@Large
+@LargeTest
 class RendererCrashRecoveryTest {
 
     private lateinit var context: Context
@@ -40,15 +40,15 @@ class RendererCrashRecoveryTest {
             val allowlist = OriginAllowlist.getInstance(context)
             val webViewClient = HardenedWebViewClient(allowlist, context)
 
-            val detail = object : android.webkit.RenderProcessGoneDetail {
+            val detail = object : android.webkit.RenderProcessGoneDetail() {
                 override fun didCrash(): Boolean = true
+                override fun rendererPriorityAtExit(): Int = WebView.RENDERER_PRIORITY_IMPORTANT
             }
 
             val webView = WebView(context)
             callbackInvoked = true
             val result = webViewClient.onRenderProcessGone(webView, detail)
             didCrash = detail.didCrash()
-            webView.destroy()
         }
 
         assertTrue("onRenderProcessGone must be callable on HardenedWebViewClient",
@@ -57,7 +57,7 @@ class RendererCrashRecoveryTest {
     }
 
     @Test
-    fun testHardenedWebViewClientReturnsFalseOnCrash() {
+    fun testHardenedWebViewClientHandlesCrash() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
 
         var handledCorrectly = false
@@ -66,17 +66,17 @@ class RendererCrashRecoveryTest {
             val allowlist = OriginAllowlist.getInstance(context)
             val webViewClient = HardenedWebViewClient(allowlist, context)
 
-            val detail = object : android.webkit.RenderProcessGoneDetail {
+            val detail = object : android.webkit.RenderProcessGoneDetail() {
                 override fun didCrash(): Boolean = true
+                override fun rendererPriorityAtExit(): Int = WebView.RENDERER_PRIORITY_IMPORTANT
             }
 
             val webView = WebView(context)
             val result = webViewClient.onRenderProcessGone(webView, detail)
-            handledCorrectly = (result == false)
-            webView.destroy()
+            handledCorrectly = result
         }
 
-        assertTrue("HardenedWebViewClient.onRenderProcessGone must return false (system handles restart)",
+        assertTrue("HardenedWebViewClient.onRenderProcessGone must handle renderer termination",
             handledCorrectly)
     }
 

@@ -24,6 +24,25 @@ class ManifestGeneratorTest {
         )
     }
 
+    @Test
+    fun `provider metadata and external queries follow explicit configuration`() {
+        val base = configWithPip(false)
+        val off = ManifestGenerator().generate(base)
+        assertTrue(off.contains("android.webkit.WebView.EnableSafeBrowsing\" android:value=\"false"))
+        assertTrue(off.contains("android.webkit.WebView.MetricsOptOut\" android:value=\"true"))
+        assertFalse(off.contains("<queries>"))
+        val enabled = base.copy(
+            webView = base.webView.copy(safeBrowsing = true),
+            site = base.site.copy(allowedSchemes = listOf("tel", "sms"))
+        )
+        val on = ManifestGenerator().generate(enabled)
+        assertTrue(on.contains("android.webkit.WebView.EnableSafeBrowsing\" android:value=\"true"))
+        assertTrue(on.contains("android.intent.action.DIAL"))
+        assertTrue(on.contains("android.intent.action.SENDTO"))
+        assertTrue(on.contains("android:scheme=\"smsto\""))
+        assertFalse(on.contains("android:scheme=\"mailto\""))
+    }
+
     @Nested
     @DisplayName("when nativeUi.pipEnabled = true")
     inner class PipEnabled {
@@ -175,8 +194,8 @@ class ManifestGeneratorTest {
             )
 
             assertFalse(
-                manifest.contains("<uses-permission"),
-                "Generated manifest must have no permissions:\n$manifest"
+                manifest.lineSequence().any { "<uses-permission" in it && "tools:node=\"remove\"" !in it },
+                "Generated manifest must declare no permissions:\n$manifest"
             )
         }
 

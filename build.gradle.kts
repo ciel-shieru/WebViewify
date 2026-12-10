@@ -5,3 +5,11 @@ plugins {
     alias(libs.plugins.k.serialization) apply false
     id("webviewify")
 }
+
+tasks.register("testWebViewifyPlugin") {
+    dependsOn(gradle.includedBuild("plugin").task(":test"))
+}
+
+tasks.register("inspectWebViewifyPluginBuild") {
+    dependsOn(gradle.includedBuild("plugin").task(":buildEnvironment"))
+}

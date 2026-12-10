@@ -51,6 +51,7 @@ class HardenedWebViewClientNetworkErrorTest {
         mockWebView = mock()
         mockRequest = mock()
         whenever(mockRequest.url).thenReturn(Uri.parse("https://example.com/"))
+        whenever(mockRequest.isForMainFrame).thenReturn(true)
         client = TestWebViewClient(mockAllowlist, mockContext)
         client.setWebView(mockWebView)
         networkErrorCallbackCount = 0
@@ -128,6 +129,38 @@ class HardenedWebViewClientNetworkErrorTest {
             fireOnReceivedError(WebViewClient.ERROR_UNKNOWN)
             assert(networkErrorCallbackCount == 0)
         }
+    }
+
+    @Test
+    fun `subresource network failure does not trigger offline callback`() {
+        whenever(mockRequest.isForMainFrame).thenReturn(false)
+        fireOnReceivedError(WebViewClient.ERROR_HOST_LOOKUP)
+        assert(networkErrorCallbackCount == 0)
+    }
+
+    @Test
+    fun `subresource HTTP failure does not change page state`() {
+        whenever(mockRequest.isForMainFrame).thenReturn(false)
+        val response = mock<android.webkit.WebResourceResponse>()
+        var changes = 0
+        client.setOnLoadingStateChanged { _, _ -> changes++ }
+        client.onReceivedHttpError(mockWebView, mockRequest, response)
+        assert(networkErrorCallbackCount == 0)
+        assert(changes == 0)
+    }
+
+    @Test
+    fun `main frame HTTP error leaves site response visible without offline callback`() {
+        val response = mock<android.webkit.WebResourceResponse>()
+        val url = mock<Uri>()
+        whenever(url.toString()).thenReturn("https://example.com/")
+        whenever(mockRequest.url).thenReturn(url)
+        whenever(response.statusCode).thenReturn(404)
+        var changes = 0
+        client.setOnLoadingStateChanged { _, _ -> changes++ }
+        client.onReceivedHttpError(mockWebView, mockRequest, response)
+        assert(networkErrorCallbackCount == 0)
+        assert(changes == 0)
     }
 
     @Nested

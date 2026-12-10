@@ -1,58 +1,64 @@
 name: Build
-
 on:
   push:
     branches: [main]
   pull_request:
-
+permissions:
+  contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Restore PR dependency cache
+        id: dependency-cache
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cmdline-tools-version: latest
-          sdk-version: 37
-          build-tools-version: 37.0.0
+          path: ${{ runner.temp }}/webviewify-gradle-cache/modules-2
+          key: ${{ runner.os }}-${{ runner.arch }}-pr-${{ github.event.pull_request.number }}-gradle-modules-v1-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties', '**/gradle-wrapper.jar', '**/libs.versions.toml', '**/verification-metadata.xml', '**/*.lockfile', '**/gradle.lockfile', 'plugin/src/**', 'scripts/ci/create-synthetic-config.sh', 'scripts/ci/copy-gradle-modules.py') }}
 
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Copy exact dependency cache
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          target="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2"
+          python3 scripts/ci/copy-gradle-modules.py "$RUNNER_TEMP/webviewify-gradle-cache/modules-2" "$target"
 
-      - name: Validate configs
-        run: ./gradlew validateWebViewAppConfigs --no-daemon
+      - name: Reject partial dependency cache matches
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-matched-key != '' && steps.dependency-cache.outputs.cache-hit != 'true'
+        run: exit 1
 
-      - name: Lint
-        run: ./gradlew lint --no-daemon
-
-      - name: Assemble debug
-        run: ./gradlew assembleDebug --no-daemon
-
-      - name: Unit tests
-        run: ./gradlew test --no-daemon
-
-      - name: Assemble release
-        if: github.event_name == 'push' && env.BUILD_UPLOAD_KEY_PASSWORD
-        run: ./gradlew assembleRelease --no-daemon
+      - name: Ensure fresh SDK directory
+        run: test ! -e "$RUNNER_TEMP/webviewify-android-sdk" && test ! -L "$RUNNER_TEMP/webviewify-android-sdk"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         env:
-          BUILD_UPLOAD_KEY_PASSWORD: ${{ secrets.BUILD_UPLOAD_KEY_PASSWORD }}
-
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/webviewify-android-sdk
         with:
-          name: build-artifacts
-          path: |
-            **/build/outputs/
-            **/build/reports/
-          retention-days: 7
+          cmdline-tools-version: '12266719'
+          accept-android-sdk-licenses: 'false'
+          packages: ''
+      - name: Verify and install Android SDK
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 scripts/ci/verify-android-cli.py
+          set +o pipefail
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" --licenses
+          set -o pipefail
+          "$ANDROID_SDK_ROOT/cmdline-tools/16.0/bin/sdkmanager" 'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
+      - name: Create synthetic inventory
+        run: scripts/ci/create-synthetic-config.sh
+      - name: Validate and generate
+        run: ./gradlew validateWebViewAppConfigs generateWebViewApps verifyConnectionContainment --no-daemon
+      - name: Build and test
+        run: ./gradlew :code:app:assembleDebug :code:app:assembleDebugAndroidTest lint test assembleDebug --no-daemon
+      - name: Test included build
+        run: ./gradlew testWebViewifyPlugin --no-daemon
+      - name: Test verified artifact store
+        run: python3 scripts/ci/tests/verified-release-store-test.py
+      - name: Inspect synthetic signed release artifacts
+        run: scripts/ci/verify-synthetic-release.sh

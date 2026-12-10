@@ -24,10 +24,17 @@ class ManifestGenerator {
         }
         val mergedPerms = (permList + derivedPerms).distinct()
         val permissions = if (mergedPerms.isNotEmpty()) {
-            mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"$it\" />" }
+            mergedPerms.joinToString("\n") { "    <uses-permission android:name=\"${escapeXml(it)}\" />" }
         } else {
             ""
         }
+
+        // Credentials brings biometric permissions transitively. Keep them only
+        // for apps that opted into passkeys; AndroidX's signature-scoped receiver
+        // permission remains because it protects internal dynamic receivers.
+        val biometricRemoval = if (!config.passkeys.enabled) """
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />""" else ""
 
         val pipFeature = if (config.nativeUi.pipEnabled) {
             "\n    <uses-feature android:name=\"android.software.picture_in_picture\" android:required=\"false\" />"
@@ -42,26 +49,25 @@ class ManifestGenerator {
             ""
         }
 
-        val queries = """
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="mailto" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="tel" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="sms" />
-        </intent>
-    </queries>"""
+        val queries = config.site.allowedSchemes.mapNotNull { scheme ->
+            val action = when (scheme.lowercase()) {
+                "tel" -> "DIAL"
+                "mailto", "sms" -> "SENDTO"
+                else -> return@mapNotNull null
+            }
+            val queryScheme = if (scheme.equals("sms", ignoreCase = true)) "smsto" else scheme
+            """        <intent>
+            <action android:name="android.intent.action.$action" />
+            <data android:scheme="$queryScheme" />
+        </intent>"""
+        }.joinToString("\n").let { if (it.isEmpty()) "" else "\n    <queries>\n$it\n    </queries>" }
+
 
         return """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-$permissions$pipFeature$queries
+$permissions$biometricRemoval$pipFeature$queries
 
     <application
         android:hardwareAccelerated="true"
@@ -69,9 +75,12 @@ $permissions$pipFeature$queries
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:label="${escapeXml(config.app.name)}"
-        android:icon="@mipmap/${iconName}"
+        android:label="@string/app_name"
+        android:icon="@mipmap/${escapeXml(iconName)}"
         android:theme="@style/Theme.WebViewRuntime">
+
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="${config.webView.safeBrowsing}" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
 
         <activity
             android:name="app.webview.runtime.MainActivity"
@@ -96,17 +105,12 @@ $permissions$pipFeature$queries
             "network_state" to "android.permission.ACCESS_NETWORK_STATE",
             "microphone" to "android.permission.RECORD_AUDIO",
             "camera" to "android.permission.CAMERA",
-            "notifications" to "android.permission.POST_NOTIFICATIONS",
             "coarse_location" to "android.permission.ACCESS_COARSE_LOCATION",
             "fine_location" to "android.permission.ACCESS_FINE_LOCATION"
         )
 
         return permissions.map { perm ->
-            when {
-                shortcuts.containsKey(perm) -> shortcuts[perm]!!
-                perm.startsWith("android.permission.") -> perm
-                else -> perm
-            }
+            requireNotNull(shortcuts[perm]) { "Unknown permission shorthand: $perm" }
         }.distinct()
     }
 

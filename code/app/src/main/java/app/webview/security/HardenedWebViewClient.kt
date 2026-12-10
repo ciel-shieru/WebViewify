@@ -46,7 +46,8 @@ open class HardenedWebViewClient(
     }
 
     private var currentUrl: String? = null
-    private var webView: WebView? = null
+    private var mainFrameFailed = false
+    @Volatile private var webView: WebView? = null
     val snackbarHostState = SnackbarHostState()
     private var onLoadingStateChangedListener: ((Boolean, String?) -> Unit)? = null
     private var onRefreshStateChangedListener: ((Boolean) -> Unit)? = null
@@ -54,11 +55,36 @@ open class HardenedWebViewClient(
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val snackbarMessages = _snackbarMessages.asSharedFlow()
 
-    fun getCurrentUrl(): String? = currentUrl
+    fun getCurrentUrl(): String? = webView?.url ?: currentUrl
+    fun getLastObservedUrl(): String? = currentUrl
 
     // ADR-0021: one-shot callback invoked once after the next successful page load.
     // Used by MainActivity's process-death recovery to apply saved scroll Y.
     var pageLoadCompleteCallback: (() -> Unit)? = null
+    var pageLoadExpectedUrl: String? = null
+    var onRecoveryCancelled: (() -> Unit)? = null
+
+    private fun cancelPendingRecovery() {
+        if (pageLoadExpectedUrl == null) return
+        pageLoadExpectedUrl = null
+        pageLoadCompleteCallback = null
+        val cancelled = onRecoveryCancelled
+        onRecoveryCancelled = null
+        cancelled?.invoke()
+    }
+    var onNavigationStarted: (() -> Unit)? = null
+    var onRendererGone: ((WebView) -> Unit)? = null
+
+    fun detachWebView(view: WebView) {
+        if (webView !== view) return
+        cancelPendingRecovery()
+        navigationReady = false
+        readyView = null
+        pageLoadCompleteCallback = null
+        pageLoadExpectedUrl = null
+        onRecoveryCancelled = null
+        webView = null
+    }
 
     // ADR-0022 / ADR-0023: callback invoked after each page load for system bar
     // color sampling. The callback receives the WebView for pixel sampling.
@@ -76,6 +102,11 @@ open class HardenedWebViewClient(
     var onScrollForSampling: ((WebView, Int) -> Unit)? = null
 
     fun setWebView(webView: WebView) {
+        if (this.webView !== webView) {
+            cancelPendingRecovery()
+            navigationReady = false
+            readyView = null
+        }
         this.webView = webView
         // ADR-0024: wire scroll listener for system bar color sampling.
         // OnScrollChangeListener is available at API 23+; minSdk is 26, so no guard needed.
@@ -116,18 +147,34 @@ open class HardenedWebViewClient(
         this.onNetworkErrorCallback = callback
     }
 
+    @Volatile var navigationReady = false
+    @Volatile private var readyView: WebView? = null
+
+    fun setNavigationReady(view: WebView, ready: Boolean) {
+        if (webView === view) { readyView = if (ready) view else null; navigationReady = ready }
+    }
+
     fun reload() {
-        webView?.reload()
+        val view = webView ?: return
+        if (navigationReady && view.url?.let(originAllowlist::isAllowedForNavigation) == true) view.reload()
     }
 
     fun handleBackNavigation(): Boolean {
-        return webView?.canGoBack() == true
+        val view = webView ?: return false
+        if (!navigationReady || !view.canGoBack()) return false
+        val history = view.copyBackForwardList()
+        val previous = history.getItemAtIndex(history.currentIndex - 1) ?: return false
+        val url = previous.url ?: return false
+        val original = previous.originalUrl ?: return false
+        if (!originAllowlist.isAllowedForNavigation(url) || !originAllowlist.isAllowedForNavigation(original)) return false
+        view.goBack()
+        return true
     }
 
     fun getWebView(): WebView? = webView
 
     fun loadUrl(url: String) {
-        webView?.loadUrl(url)
+        if (navigationReady && originAllowlist.isAllowedForNavigation(url)) webView?.loadUrl(url)
     }
 
     fun saveState(outState: Bundle) {
@@ -137,35 +184,36 @@ open class HardenedWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
         val scheme = extractScheme(url)?.lowercase() ?: ""
-        Log.d(TAG, "shouldOverrideUrlLoading: $url (isForMainFrame=${request.isForMainFrame})")
+        Log.d(TAG, "Navigation requested (isForMainFrame=${request.isForMainFrame})")
 
         return when {
+            !navigationReady || readyView !== view -> true
             isAlwaysBlockedScheme(scheme) -> {
-                Log.w(TAG, "Blocked scheme: $url")
+                Log.w(TAG, "Blocked scheme")
                 showBlockedMessage(view, url)
                 true
             }
             isIntentScheme(url) -> {
-                Log.w(TAG, "Blocked intent URL: $url")
+                Log.w(TAG, "Blocked intent URL")
                 showBlockedMessage(view, url)
                 true
             }
             scheme in listOf("mailto", "tel", "sms") -> {
-                if (originAllowlist.handleExternalScheme(url, context)) {
+                if (request.isForMainFrame && request.hasGesture() && originAllowlist.handleExternalScheme(url, context)) {
                     true
                 } else {
                     showBlockedMessage(view, url)
                     true
                 }
             }
-            url.startsWith("about:blank") -> {
+            url == "about:blank" -> {
                 false
             }
             originAllowlist.isAllowedForNavigation(url) -> {
                 false
             }
             else -> {
-                Log.w(TAG, "Untrusted origin in navigation: $url")
+                Log.w(TAG, "Untrusted origin in navigation")
                 showBlockedMessage(view, url)
                 true
             }
@@ -190,6 +238,10 @@ open class HardenedWebViewClient(
         val url = request.url.toString()
         val scheme = extractScheme(url)?.lowercase()
 
+        if (request.isForMainFrame) {
+            if (!navigationReady || readyView !== view || !originAllowlist.isAllowedForNavigation(url)) return blockSubresource()
+            return super.shouldInterceptRequest(view, request)
+        }
         if (scheme != null && scheme in DANGEROUS_SUBRESOURCE_SCHEMES) {
             Log.w(TAG, "Blocked subresource scheme: $scheme")
             return blockSubresource()
@@ -246,7 +298,8 @@ open class HardenedWebViewClient(
         threatType: Int,
         callback: SafeBrowsingResponse
     ) {
-        Log.w(TAG, "Safe Browsing hit: type=$threatType url=${request.url}")
+        if (view === webView && request.isForMainFrame) { mainFrameFailed = true; cancelPendingRecovery() }
+        Log.w(TAG, "Safe Browsing hit: type=$threatType")
         safeBrowsingHelper?.onSafeBrowsingHit {
             callback.backToSafety(true)
         } ?: callback.backToSafety(true)
@@ -254,8 +307,12 @@ open class HardenedWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        if (view !== webView) return
+        if (pageLoadExpectedUrl != null && pageLoadExpectedUrl != url) cancelPendingRecovery()
         if (url != null) {
             currentUrl = url
+            mainFrameFailed = false
+            onNavigationStarted?.invoke()
             Log.d(TAG, "Page started (origin=${safeHost(url)})")
             setOnLoadingStateChanged(loading = true, error = null)
         }
@@ -263,6 +320,8 @@ open class HardenedWebViewClient(
 
     open override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
+        if (view !== webView) return
+        if (pageLoadExpectedUrl != null && pageLoadExpectedUrl != url) cancelPendingRecovery()
         if (url != null) {
             currentUrl = url
             Log.d(TAG, "Page finished (origin=${safeHost(url)})")
@@ -272,8 +331,11 @@ open class HardenedWebViewClient(
         // Prevents captures on blank or partially-rendered initial viewport.
         isFirstPageLoaded = true
         val callback = pageLoadCompleteCallback
-        if (callback != null) {
+        if (callback != null && !mainFrameFailed && view === webView && navigationReady &&
+            (pageLoadExpectedUrl == null || pageLoadExpectedUrl == url)) {
+            pageLoadExpectedUrl = null
             pageLoadCompleteCallback = null
+            onRecoveryCancelled = null
             callback()
         }
         onPageLoadCompleteForSampling?.invoke(view)
@@ -298,6 +360,7 @@ open class HardenedWebViewClient(
         error: android.net.http.SslError
     ) {
         Log.e(TAG, "SSL error: code=${error.primaryError} origin=${safeHost(error.url)}")
+        if (view === webView) { mainFrameFailed = true; cancelPendingRecovery() }
         handler.cancel()
         setOnLoadingStateChanged(loading = false, error = "SSL error: ${error.primaryError}")
     }
@@ -308,11 +371,11 @@ open class HardenedWebViewClient(
         errorResponse: WebResourceResponse
     ) {
         super.onReceivedHttpError(view, request, errorResponse)
+        if (view !== webView || !request.isForMainFrame) return
         Log.w(
             TAG,
             "HTTP error: status=${errorResponse.statusCode} origin=${safeHost(request.url.toString())}"
         )
-        setOnLoadingStateChanged(loading = false, error = "HTTP error: ${errorResponse.statusCode}")
     }
 
     /**
@@ -326,6 +389,8 @@ open class HardenedWebViewClient(
         request: WebResourceRequest,
         error: WebResourceError
     ) {
+        if (view === webView && request.isForMainFrame) { mainFrameFailed = true; cancelPendingRecovery() }
+        if (view !== webView || !request.isForMainFrame) return
         val code = error.errorCode
         if (isNetworkUnavailableError(code)) {
             Log.w(TAG, "Network-unavailable error: code=$code")
@@ -343,17 +408,14 @@ open class HardenedWebViewClient(
             code == ERROR_TIMEOUT
     }
 
-    /**
-     * F-05: renderer-crash recovery. Return true and reload so the user does not lose the page.
-     * The default implementation returns false which causes Android to terminate the host process.
-     */
     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
         Log.e(TAG, "Render process gone: didCrash=${detail.didCrash()}")
-        setOnLoadingStateChanged(loading = false, error = "Render process crashed")
-        if (detail.didCrash()) {
-            _snackbarMessages.tryEmit("The page crashed and was reloaded")
+        if (view === webView) setOnLoadingStateChanged(loading = false, error = "Render process stopped")
+        onRendererGone?.invoke(view) ?: run {
+            detachWebView(view)
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
         }
-        view.reload()
         return true
     }
 
@@ -376,7 +438,7 @@ open class HardenedWebViewClient(
     }
 
     open fun showBlockedMessage(view: WebView, url: String) {
-        val message = "Blocked: $url"
+        val message = "Navigation blocked"
         _snackbarMessages.tryEmit(message)
     }
 
@@ -385,13 +447,5 @@ open class HardenedWebViewClient(
      * (or the scheme for non-http URLs) so the log line remains useful without leaking
      * the full path / query string.
      */
-    private fun safeHost(url: String): String {
-        return try {
-            val parsed = url.toUri()
-            val host = parsed.host
-            if (!host.isNullOrEmpty()) host else parsed.scheme.orEmpty()
-        } catch (_: Exception) {
-            extractScheme(url) ?: "unknown"
-        }
-    }
+    private fun safeHost(@Suppress("UNUSED_PARAMETER") url: String): String = "redacted"
 }

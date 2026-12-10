@@ -8,6 +8,8 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.TaskExecutionException
 import java.io.File
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
 
 class WebViewifyPlugin : Plugin<Project> {
 
@@ -42,38 +44,15 @@ class WebViewifyPlugin : Plugin<Project> {
 
         val projectRoot = project.rootProject.rootDir
         val codeSourcePath = File(projectRoot, "code/app/src/main")
+        @Suppress("UNCHECKED_CAST")
+        val inventory = project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>
 
         project.tasks.register("validateWebViewAppConfigs", DefaultTask::class.java) { task ->
             task.description = "Validates all apps/*/config.yaml files"
             task.group = "webviewify"
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(projectRoot)
-                if (configFiles.isEmpty()) {
-                    project.logger.lifecycle("No app configs found in apps/")
-                    return@doLast
-                }
-
-                val labeled = mutableListOf<Pair<String, WebViewAppConfig>>()
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    try {
-                        val config = ConfigParser.parse(cf)
-                        labeled.add(Pair(slug, config))
-                    } catch (e: Exception) {
-                        throw RuntimeException("Failed to parse $slug config: ${e.message}")
-                    }
-                }
-
-                val errors = ConfigValidator.validate(labeled)
-                if (errors.isNotEmpty()) {
-                    project.logger.lifecycle("Config validation failed:")
-                    for (err in errors) {
-                        project.logger.error("  - $err")
-                    }
-                    throw RuntimeException("Config validation failed with ${errors.size} error(s)")
-                }
-
+                val labeled = inventory
                 project.logger.lifecycle("All ${labeled.size} app config(s) validated successfully")
             }
         }
@@ -81,8 +60,18 @@ class WebViewifyPlugin : Plugin<Project> {
         project.tasks.register("verifyConnectionContainment", DefaultTask::class.java) { task ->
             task.description = "Verifies that no Custom Tabs, deep-link, or external-launch symbols remain in the codebase (ADR-0006)"
             task.group = "webviewify"
+            task.dependsOn(":generateWebViewApps")
 
             task.doLast {
+                if (inventory.isEmpty()) throw GradleException("Containment verification requires at least one app config")
+                for ((slug, _) in inventory) {
+                    val main = File(project.rootDir, "generated/$slug/src/main")
+                    if (!File(main, "AndroidManifest.xml").isFile ||
+                        !File(main, "java/app/webview/runtime/MainActivity.kt").isFile ||
+                        !File(main, "java/app/webview/config/AppConfig.kt").isFile) {
+                        throw GradleException("Generated manifest or runtime source missing for configured app")
+                    }
+                }
                 val projectRoot = project.rootProject.rootDir
                 val codeAppSrc = File(projectRoot, "code/app/src/main/java")
                 val generatedBase = File(projectRoot, "generated")
@@ -90,6 +79,10 @@ class WebViewifyPlugin : Plugin<Project> {
 
                 // Check runtime source for forbidden symbols
                 val forbiddenPatterns = listOf(
+                    Regex("addJavascriptInterface"),
+                    Regex("WebMessagePort"),
+                    Regex("postWebMessage"),
+                    Regex("addWebMessageListener"),
                     Regex("CustomTabsIntent"),
                     Regex("CustomTabsService"),
                     Regex("CustomTabsClient"),
@@ -115,7 +108,7 @@ class WebViewifyPlugin : Plugin<Project> {
                 }
 
                 for (dir in sourceDirs) {
-                    dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+                    dir.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.forEach { file ->
                         val content = file.readText()
                         for (pattern in forbiddenPatterns) {
                             if (pattern.containsMatchIn(content)) {
@@ -175,7 +168,8 @@ class WebViewifyPlugin : Plugin<Project> {
 
                 // F-33: verify MainActivity attaches both hardened clients to the WebView.
                 val mainActivityKt = File(codeAppSrc, "app/webview/runtime/MainActivity.kt")
-                if (mainActivityKt.isFile) {
+                if (!mainActivityKt.isFile) throw GradleException("Runtime MainActivity source missing")
+                run {
                     val ktContent = mainActivityKt.readText()
                     val hasWebViewClientWiring = Regex("""webView(?:\.webViewClient)\s*=\s*webViewClient""").containsMatchIn(ktContent)
                     val hasWebChromeClientWiring = Regex("""webView(?:\.webChromeClient)\s*=\s*webChromeClient""").containsMatchIn(ktContent)
@@ -209,28 +203,7 @@ class WebViewifyPlugin : Plugin<Project> {
             task.dependsOn("generateConfigSchema")
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(projectRoot)
-                if (configFiles.isEmpty()) {
-                    project.logger.lifecycle("No app configs found in apps/")
-                    return@doLast
-                }
-
-                val labeled = mutableListOf<Pair<String, WebViewAppConfig>>()
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    try {
-                        val config = ConfigParser.parse(cf)
-                        labeled.add(Pair(slug, config))
-                    } catch (e: Exception) {
-                        throw RuntimeException("Failed to parse $slug config: ${e.message}")
-                    }
-                }
-
-                val errors = ConfigValidator.validate(labeled)
-                if (errors.isNotEmpty()) {
-                    throw RuntimeException("Config validation failed with ${errors.size} error(s)\n${errors.joinToString("\n")}")
-                }
-
+                val labeled = inventory
                 val generator = AppGenerator(projectRoot, codeSourcePath, project.logger)
                 val assetlinksRoot = File(projectRoot, "build/assetlinks")
 
@@ -283,7 +256,11 @@ class WebViewifyPlugin : Plugin<Project> {
     private fun generateAssetLinks(config: WebViewAppConfig, slug: String, assetlinksRoot: File, project: Project) {
         val appId = config.app.applicationId
         val assetlinksDir = File(assetlinksRoot, appId)
-        assetlinksDir.mkdirs()
+        val buildRoot = File(project.rootDir, "build")
+        listOf(buildRoot, assetlinksRoot, assetlinksDir, File(assetlinksDir, "assetlinks.json")).forEach {
+            require(!java.nio.file.Files.isSymbolicLink(it.toPath())) { "AssetLinks path must not contain symbolic links" }
+        }
+        check(assetlinksDir.mkdirs() || assetlinksDir.isDirectory) { "Cannot create AssetLinks directory" }
 
         val generator = DigitalAssetLinksGenerator()
         val content = generator.generate(
@@ -315,16 +292,8 @@ class WebViewifyPlugin : Plugin<Project> {
             return
         }
 
-        val configFiles = ConfigDiscoverer.discover(projectRoot)
-        val labeled = configFiles.mapNotNull { cf ->
-            val slug = cf.parentFile?.name ?: return@mapNotNull null
-            try {
-                val config = ConfigParser.parse(cf)
-                Pair(slug, config)
-            } catch (e: Exception) {
-                null
-            }
-        }.toMap()
+        @Suppress("UNCHECKED_CAST")
+        val labeled = (project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>).toMap()
 
         for ((slug, config) in labeled) {
             registerFinalizeTaskForSlug(project, slug, config, release = true)
@@ -348,8 +317,32 @@ class WebViewifyPlugin : Plugin<Project> {
         }
         val dependsOnTask = if (release) "assembleRelease" else "assembleDebug"
         val outputSubdir = if (release) "release" else "debug"
+        val generatedProject = project.project(":generated:$slug")
+        val graphTask = if (release) generatedProject.tasks.register("generateReleaseRuntimeGraph", ReleaseRuntimeGraphTask::class.java) { graph ->
+            graph.graphFile.set(generatedProject.layout.buildDirectory.file("webviewify/release-runtime-graph.json"))
+        } else null
 
+        val cleanOutput = project.tasks.register("prepare$taskName", DefaultTask::class.java) { task ->
+            task.doLast {
+                val generatedDir = File(project.rootDir, "generated/$slug/build")
+                val marker = File(generatedDir, "verified-release/current.json")
+                val links = File(generatedDir, "assetlinks/$outputSubdir/assetlinks.json")
+                val receipt = File(generatedDir, "assetlinks/$outputSubdir/verified-artifact.json")
+                val sbom = File(generatedDir, "assetlinks/$outputSubdir/sbom.cdx.json")
+                val targets = if (release) listOf(marker, links, receipt, sbom) else listOf(links, receipt)
+                for (target in targets) {
+                    var path: File? = target
+                    while (path != null && path != project.rootDir) {
+                        if (java.nio.file.Files.isSymbolicLink(path.toPath())) throw GradleException("Symlink in managed release output")
+                        path = path.parentFile
+                    }
+                    if (target.exists() && !target.delete()) throw GradleException("Cannot invalidate prior release marker")
+                }
+            }
+        }
+        graphTask?.configure { it.mustRunAfter(cleanOutput) }
         project.tasks.register(taskName, DefaultTask::class.java) { task ->
+            task.dependsOn(cleanOutput, ":generated:$slug:$dependsOnTask")
             task.description = if (release) {
                 "Finalizes assetlinks.json with the real release signing-cert SHA-256 for $slug (F-18, ADR-0019)"
             } else {
@@ -357,6 +350,7 @@ class WebViewifyPlugin : Plugin<Project> {
             }
             task.group = "webviewify"
             task.dependsOn(":generateWebViewApps")
+            if (release) task.dependsOn(":verifyConnectionContainment", graphTask!!)
 
             task.doLast {
                 val generatedDir = File(project.rootProject.rootDir, "generated/$slug")
@@ -365,144 +359,248 @@ class WebViewifyPlugin : Plugin<Project> {
                 } else {
                     File(generatedDir, "build/outputs/apk/debug")
                 }
-                val apk = apkDir.listFiles()
-                    ?.filter { it.extension == "apk" && !it.name.contains("unsigned") }
-                    ?.maxByOrNull { it.lastModified() }
-
                 val outDir = File(generatedDir, "build/assetlinks/$outputSubdir")
-                outDir.mkdirs()
-
-                val generator = DigitalAssetLinksGenerator()
-                val fingerprint: String
-                if (apk == null || !apk.exists()) {
-                    if (release) {
-                        throw GradleException(
-                            "Release APK not found at ${apkDir.absolutePath} — " +
-                                "ensure :generated:$slug:assembleRelease runs before " +
-                                "$taskName. Per ADR-0019, a release build must be " +
-                                "signed (a real keystore is required)."
-                        )
-                    } else {
-                        // F-18 per ADR-0019: debug-build path is soft-fail.
-                        // The debug assetlinks.json is for dev installs only
-                        // and is not security-relevant; emit the placeholder
-                        // and log a warning.
-                        project.logger.warn(
-                            "Debug APK not found at ${apkDir.absolutePath} — " +
-                                "emitting placeholder fingerprint for the debug " +
-                                "assetlinks.json (dev install only, not security-relevant)."
-                        )
-                    }
-                    fingerprint = PLACEHOLDER_FINGERPRINT
-                } else {
-                    fingerprint = readSigningCertSha256(apk)
-                        ?: if (release) {
-                            throw GradleException(
-                                "Could not extract signing-cert SHA-256 from $apk. " +
-                                    "Ensure apksigner (build-tools/37.0.0/apksigner) or " +
-                                    "keytool (Temurin 21) is on PATH. Per ADR-0019, " +
-                                    "$taskName hard-fails if the fingerprint is not " +
-                                    "extractable."
-                            )
-                        } else {
-                            project.logger.warn(
-                                "Could not extract debug-keystore SHA-256 from $apk — " +
-                                    "emitting placeholder for the debug assetlinks.json."
-                            )
-                            PLACEHOLDER_FINGERPRINT
-                        }
-                }
-
-                if (release && fingerprint == PLACEHOLDER_FINGERPRINT) {
-                    throw GradleException(
-                        "Computed fingerprint is the placeholder; the keystore is " +
-                            "not configured for the release build. Per ADR-0019, " +
-                            "$taskName hard-fails if the underlying keystore is " +
-                            "missing. Set KEYSTORE_PATH / KEYSTORE_PASSWORD / " +
-                            "KEY_ALIAS / KEY_PASSWORD (or place a real keystore at " +
-                            "generated/$slug/build/signing.jks)."
-                    )
-                }
-
-                val content = generator.generate(
-                    appId = config.app.applicationId,
-                    certFingerprint = fingerprint,
-                )
                 val outputFile = File(outDir, "assetlinks.json")
-                outputFile.writeText(content.trimIndent())
-                project.logger.lifecycle(
-                    "$taskName: wrote ${outputFile.absolutePath} " +
-                        "(fingerprint=${fingerprint.take(23)}…)"
-                )
+                outputFile.delete()
+                val apk = if (release) selectReleaseApk(apkDir, config) else {
+                    val apks = apkDir.listFiles()?.filter { it.extension == "apk" } ?: emptyList()
+                    if (apks.size != 1 || apks.single().name.contains("unsigned"))
+                        throw GradleException("Expected exactly one signed APK")
+                    apks.single()
+                }
+                // Both tools inspect the same private snapshot. The receipt binds the
+                // source artifact staged later to these verified bytes.
+                val verifiedApk = if (release) java.nio.file.Files.createTempFile("webviewify-verified-", ".apk").toFile() else apk
+                try {
+                    if (release) apk.inputStream().use { input ->
+                        java.nio.file.Files.newOutputStream(verifiedApk.toPath(), java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING).use { output -> input.copyTo(output) }
+                    }
+                    if (release && !verifyReleaseArtifact(verifiedApk, config)) {
+                        throw GradleException("Release APK failed manifest, identity, or DEX policy")
+                    }
+                    val fingerprint = readSigningCertSha256(verifiedApk, release)
+                        ?: throw GradleException("APK signature verification failed for $slug")
+                    if (release) {
+                        val expected = System.getenv("EXPECTED_SIGNER_SHA256")
+                            ?.replace(":", "")?.lowercase()
+                        if (expected == null || !expected.matches(Regex("[0-9a-f]{64}")) ||
+                            expected == "0".repeat(64) || fingerprint.replace(":", "") != expected) {
+                            throw GradleException("Release signer does not match EXPECTED_SIGNER_SHA256")
+                        }
+                    }
+                    outDir.mkdirs()
+                    val content = DigitalAssetLinksGenerator().generate(
+                        appId = config.app.applicationId,
+                        certFingerprint = fingerprint,
+                    )
+                    val assetLinksBytes = content.trimIndent().toByteArray(Charsets.UTF_8)
+                    outputFile.writeBytes(assetLinksBytes)
+                    if (release) {
+                        fun digest(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        val apkSha256 = digest(verifiedApk.readBytes())
+                        val graphPath = graphTask!!.get().graphFile.get().asFile.toPath()
+                        val graphBytes = ReleaseGraphFile.read(project.rootDir.toPath(), graphPath)
+                        val sbomBytes = ReleaseSbom.bind(graphBytes, apkSha256)
+                        File(outDir, "sbom.cdx.json").writeBytes(sbomBytes)
+                        val receipt = File(outDir, "verified-artifact.json")
+                        receipt.writeText(groovy.json.JsonOutput.toJson(mapOf("apk" to apk.name, "apkSha256" to apkSha256, "assetlinksSha256" to digest(assetLinksBytes), "sbomSha256" to digest(sbomBytes))))
+                    }
+                } finally {
+                    if (release) verifiedApk.delete()
+                }
+                project.logger.lifecycle("$taskName: verified signer and wrote AssetLinks")
             }
         }
-        // Make the task depend on the actual subproject task by referencing
-        // its full path. This must be done after the subproject is configured.
-        project.gradle.projectsEvaluated {
-            val subproject = project.subprojects.find { it.path == ":generated:$slug" }
-            subproject?.tasks?.findByName(dependsOnTask)?.let { subTask ->
-                project.tasks.findByName(taskName)?.dependsOn(subTask.path)
+        project.project(":generated:$slug").tasks.configureEach { subTask ->
+            if (subTask.name == dependsOnTask) subTask.mustRunAfter(cleanOutput)
+            if (subTask.name == if (release) "packageRelease" else "packageDebug") {
+                subTask.dependsOn(cleanOutput)
             }
         }
     }
 
     /**
      * F-18 per ADR-0019: extract the signing-cert SHA-256 fingerprint
-     * from the produced APK. Prefers `apksigner verify --print-certs`
-     * (faster, reads the v2/v3 signing block directly); falls back to
-     * `keytool -printcert -jarfile` (JDK-shipped, no build-tools
-     * dependency). Both produce a colon-separated SHA-256 hex string
+     * from the produced APK. Requires the pinned `apksigner verify --print-certs`
+     * and a successful verification. It produces a colon-separated SHA-256 string
      * in the `ab:cd:...:12` form that `assetlinks.json` expects.
      *
-     * @return the SHA-256 fingerprint, or `null` if neither tool
-     *   produced a parseable result.
+     * @return the SHA-256 fingerprint, or `null` on verification or parsing failure.
      */
-    internal fun readSigningCertSha256(apk: File): String? {
-        val apksigner = locateApksigner()
-        if (apksigner != null) {
-            val fingerprint = runTool(listOf(apksigner, "verify", "--print-certs", apk.absolutePath))
-            val parsed = parseApksignerOutput(fingerprint)
-            if (parsed != null) return parsed
-        }
-        val keytool = locateKeytool()
-        if (keytool != null) {
-            val fingerprint = runTool(listOf(keytool, "-printcert", "-jarfile", apk.absolutePath))
-            val parsed = parseKeytoolOutput(fingerprint)
-            if (parsed != null) return parsed
-        }
-        return null
-    }
-
-    private fun locateApksigner(): String? {
-        val androidHome = System.getenv("ANDROID_HOME") ?: return null
-        val buildToolsDir = File(androidHome, "build-tools")
-        if (!buildToolsDir.isDirectory) return null
-        // Prefer the latest installed build-tools version, fall back to
-        // scanning the directory for any apksigner binary.
-        val latest = buildToolsDir.listFiles()
-            ?.filter { it.isDirectory }
-            ?.maxByOrNull { it.name }
-            ?: return null
-        val apksigner = File(latest, if (System.getProperty("os.name").lowercase().contains("win")) "apksigner.bat" else "apksigner")
-        return if (apksigner.isFile) apksigner.absolutePath else null
-    }
-
-    private fun locateKeytool(): String? {
-        val javaHome = System.getProperty("java.home") ?: return null
-        val keytool = File(javaHome, if (System.getProperty("os.name").lowercase().contains("win")) "bin/keytool.exe" else "bin/keytool")
-        return if (keytool.isFile) keytool.absolutePath else null
-    }
-
-    private fun runTool(command: List<String>): String {
-        return try {
-            val process = ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .start()
-            val output = process.inputStream.bufferedReader().readText()
-            process.waitFor()
-            output
+    internal fun selectReleaseApk(dir: File, config: WebViewAppConfig): File {
+        try {
+            val metadataFile = File(dir, "output-metadata.json")
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath()) ||
+                java.nio.file.Files.isSymbolicLink(metadataFile.toPath()) || !metadataFile.isFile ||
+                metadataFile.length() > 1_048_576) throw IllegalArgumentException()
+            @Suppress("UNCHECKED_CAST")
+            val metadata = JsonSlurper().parse(metadataFile) as Map<String, Any?>
+            val artifact = metadata["artifactType"] as Map<*, *>
+            val elements = metadata["elements"] as List<*>
+            if (metadata["variantName"] != "release" || metadata["applicationId"] != config.app.applicationId ||
+                artifact["type"] != "APK" || elements.size != 1) throw IllegalArgumentException()
+            val element = elements.single() as Map<*, *>
+            val name = element["outputFile"] as String
+            if (element["type"] != "SINGLE" || (element["filters"] as List<*>).isNotEmpty() ||
+                (element["attributes"] as List<*>).isNotEmpty() ||
+                (element["versionCode"] as Number).toInt() != config.app.versionCode ||
+                element["versionName"] != config.app.versionName ||
+                !name.matches(Regex("[A-Za-z0-9._-]+\\.apk")) || name.contains("unsigned")) throw IllegalArgumentException()
+            val apk = File(dir, name)
+            if (!apk.isFile || java.nio.file.Files.isSymbolicLink(apk.toPath()) ||
+                apk.canonicalFile.parentFile != dir.canonicalFile ||
+                dir.listFiles()?.count { it.isFile && it.extension == "apk" } != 1) throw IllegalArgumentException()
+            return apk
         } catch (e: Exception) {
-            ""
+            throw GradleException("Expected one bounded, split-free release APK matching its metadata", e)
+        }
+    }
+
+    private data class ManifestNode(val name: String, val indent: Int, val attrs: MutableMap<String, String> = mutableMapOf(), val children: MutableList<ManifestNode> = mutableListOf(), val rawAttrs: MutableMap<String, String> = mutableMapOf())
+
+    private fun parseReleaseManifest(xml: String): ManifestNode {
+        val root = ManifestNode("root", -1)
+        val stack = mutableListOf(root)
+        val element = Regex("""^(\s*)E: ([^ ]+).*""")
+        val namespace = Regex("""^(\s*)N: .*""")
+        // Resource IDs identify framework attributes even when aapt prints an alternate prefix.
+        val androidAttributes = mapOf(
+            "0x01010003" to "name", "0x01010009" to "protectionLevel", "0x0101000b" to "sharedUserId",
+            "0x01010010" to "exported", "0x01010011" to "process", "0x01010280" to "allowBackup",
+            "0x010103a9" to "isolatedProcess", "0x010104ec" to "usesCleartextTraffic"
+        )
+        val attribute = Regex("""^\s*A: [^ (]+\((0x[0-9a-fA-F]{8})\)=(.*)$""")
+        for (line in xml.lineSequence()) {
+            val e = element.matchEntire(line)
+            val namespaceDeclaration = namespace.matchEntire(line)
+            if (e != null || namespaceDeclaration != null) {
+                val indent = (e ?: namespaceDeclaration!!).groupValues[1].length
+                while (stack.last().indent >= indent) stack.removeAt(stack.lastIndex)
+                if (e != null) {
+                    val node = ManifestNode(e.groupValues[2].substringAfterLast(':'), indent)
+                    stack.last().children.add(node); stack.add(node)
+                }
+            } else {
+                val a = attribute.matchEntire(line) ?: continue
+                val name = androidAttributes[a.groupValues[1].lowercase()] ?: continue
+                val raw = a.groupValues[2]
+                val value = Regex("""^"([^"]*)"""").find(raw)?.groupValues?.get(1) ?: raw
+                stack.last().attrs[name] = value
+                stack.last().rawAttrs[name] = raw
+            }
+        }
+        return root
+    }
+
+    internal fun hasSafeReleaseProcessDeclarations(xml: String, applicationId: String): Boolean =
+        hasSafeReleaseProcessDeclarations(parseReleaseManifest(xml), applicationId)
+
+    private fun hasSafeReleaseProcessDeclarations(root: ManifestNode, applicationId: String): Boolean {
+        val manifest = root.children.singleOrNull { it.name == "manifest" } ?: return false
+        val app = manifest.children.singleOrNull { it.name == "application" } ?: return false
+        if ("sharedUserId" in manifest.attrs) return false
+        val components = app.children.filter { it.name in setOf("activity", "activity-alias", "service", "receiver", "provider") }
+        return (listOf(app) + components).all { node ->
+            val process = node.rawAttrs["process"]
+            val isolated = node.rawAttrs["isolatedProcess"]
+            (process == null || process == "\"$applicationId\"" ||
+                process == "\"$applicationId\" (Raw: \"$applicationId\")") &&
+                (isolated == null || isolated == "(type 0x12)0x0")
+        }
+    }
+
+    private fun verifyReleaseArtifact(apk: File, config: WebViewAppConfig): Boolean {
+        val home = System.getenv("ANDROID_HOME") ?: return false
+        val aapt = File(home, "build-tools/37.0.0/" + if (System.getProperty("os.name").lowercase().contains("win")) "aapt.exe" else "aapt")
+        if (!aapt.isFile) return false
+        fun run(vararg args: String): String? = try {
+            val p = ProcessBuilder(listOf(aapt.absolutePath) + args).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            if (p.waitFor() == 0) out else null
+        } catch (_: Exception) { null }
+        val badging = run("dump", "badging", apk.absolutePath) ?: return false
+        val packageLine = badging.lineSequence().firstOrNull { it.startsWith("package: ") } ?: return false
+        fun badge(name: String) = Regex("""(?:^| )$name='([^']*)'""").find(packageLine)?.groupValues?.get(1)
+        if (badge("name") != config.app.applicationId || badge("versionCode") != config.app.versionCode.toString() ||
+            badge("versionName") != config.app.versionName || badging.lineSequence().any { it.startsWith("application-debuggable") }) return false
+        val xml = run("dump", "xmltree", apk.absolutePath, "AndroidManifest.xml") ?: return false
+        val root = parseReleaseManifest(xml)
+        if (!hasSafeReleaseProcessDeclarations(root, config.app.applicationId)) return false
+        val manifest = root.children.singleOrNull { it.name == "manifest" } ?: return false
+        val app = manifest.children.singleOrNull { it.name == "application" } ?: return false
+        if (!app.attrs.getOrDefault("allowBackup", "").endsWith("0x0") ||
+            !app.attrs.getOrDefault("usesCleartextTraffic", "").endsWith("0x0")) return false
+        val permissionMap = mapOf("internet" to "INTERNET", "network_state" to "ACCESS_NETWORK_STATE", "camera" to "CAMERA", "microphone" to "RECORD_AUDIO", "coarse_location" to "ACCESS_COARSE_LOCATION", "fine_location" to "ACCESS_FINE_LOCATION")
+        val allowed = config.permissions.mapNotNull { permissionMap[it]?.let { p -> "android.permission.$p" } }.toMutableSet()
+        if (config.nativeUi.offlineScreen) allowed.add("android.permission.ACCESS_NETWORK_STATE")
+        if (config.passkeys.enabled) allowed.addAll(listOf("android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"))
+        val internal = config.app.applicationId + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        allowed.add(internal)
+        val declaredPermissions = manifest.children.filter { it.name.startsWith("uses-permission") }.map { it.attrs["name"] }
+        if (declaredPermissions.any { it !in allowed } ||
+            config.permissions.any { "android.permission.${permissionMap[it]}" !in declaredPermissions }) return false
+        if (manifest.children.filter { it.name == "permission" }.any { it.attrs["name"] != internal || !it.attrs.getOrDefault("protectionLevel", "").endsWith("0x2") }) return false
+        val components = app.children.filter { it.name in setOf("activity", "activity-alias", "service", "receiver", "provider") }
+        val launcher = components.singleOrNull { it.name == "activity" && it.attrs["name"] == "app.webview.runtime.MainActivity" } ?: return false
+        if (!launcher.attrs.getOrDefault("exported", "").endsWith("0xffffffff")) return false
+        for (component in components) {
+            if (component !== launcher && !component.attrs.getOrDefault("exported", "").endsWith("0x0")) return false
+            for (filter in component.children.filter { it.name == "intent-filter" }) {
+                if (component !== launcher || filter.children.any { it.name !in setOf("action", "category") } ||
+                    filter.children.filter { it.name == "action" }.map { it.attrs["name"] } != listOf("android.intent.action.MAIN") ||
+                    filter.children.filter { it.name == "category" }.map { it.attrs["name"] } != listOf("android.intent.category.LAUNCHER")) return false
+            }
+        }
+        if (launcher.children.count { it.name == "intent-filter" } != 1) return false
+        val dexdump = File(home, "build-tools/37.0.0/" + if (System.getProperty("os.name").lowercase().contains("win")) "dexdump.exe" else "dexdump")
+        if (!dexdump.isFile) return false
+        return try {
+            ZipFile(apk).use { zip ->
+                val dex = zip.entries().asSequence().filter { it.name.matches(Regex("classes[0-9]*\\.dex")) }.toList()
+                if (dex.isEmpty()) return false
+                var foundAppConfig = false
+                for (entry in dex) {
+                    if (entry.size !in 1..536_870_912L) return false
+                    val temp = java.nio.file.Files.createTempFile("webviewify-dex-", ".dex").toFile()
+                    try {
+                        zip.getInputStream(entry).use { input ->
+                            java.nio.file.Files.newOutputStream(temp.toPath(), java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING).use { input.copyTo(it) }
+                        }
+                        val p = ProcessBuilder(dexdump.absolutePath, "-d", temp.absolutePath).redirectErrorStream(true).start()
+                        var inAppConfig = false
+                        var forbiddenCall = false
+                        p.inputStream.bufferedReader(Charsets.ISO_8859_1).useLines { lines ->
+                            lines.forEach { line ->
+                                if (line.startsWith("Class #")) inAppConfig = false
+                                if (line.trim() == "Class descriptor  : 'Lapp/webview/config/AppConfig;'") inAppConfig = true
+                                if (inAppConfig && line.trim() == "name          : 'PASSKEYS_ENABLED'") foundAppConfig = true
+                                if (DexBridgePolicy.isForbiddenInvocation(line)) forbiddenCall = true
+                            }
+                        }
+                        if (p.waitFor() != 0 || forbiddenCall) return false
+                    } finally { temp.delete() }
+                }
+                foundAppConfig
+            }
+        } catch (_: Exception) { false }
+    }
+
+    internal fun readSigningCertSha256(apk: File, release: Boolean = false): String? {
+        val androidHome = System.getenv("ANDROID_HOME") ?: return null
+        val executable = if (System.getProperty("os.name").lowercase().contains("win")) "apksigner.bat" else "apksigner"
+        val apksigner = File(androidHome, "build-tools/37.0.0/$executable")
+        if (!apksigner.isFile) return null
+        return try {
+            val process = ProcessBuilder(apksigner.absolutePath, "verify", "--verbose", "--print-certs", apk.absolutePath)
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val rotatedScheme = Regex("(?m)^Verified using v3(?:\\.[0-9]+)? scheme .*: true$").containsMatchIn(output)
+            if (process.waitFor() != 0 || (release && (rotatedScheme ||
+                    Regex("(?i)certificate DN:.*CN=Android Debug").containsMatchIn(output)))) null
+            else parseApksignerOutput(output)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -511,8 +609,17 @@ class WebViewifyPlugin : Plugin<Project> {
      * is `Signer #1 certificate SHA-256 digest: ab:cd:...:12`.
      */
     internal fun parseApksignerOutput(output: String): String? {
-        val regex = Regex("""SHA-256 digest:\s*([0-9A-Fa-f:]{95})""")
-        return regex.find(output)?.groupValues?.get(1)?.lowercase()
+        val signerCount = Regex("""(?m)^Number of signers:[ \t]*(\d+)[ \t]*$""")
+            .find(output)?.groupValues?.get(1)
+        if (signerCount != "1") return null
+        val digestLine = Regex("""(?m)^(?:Signer #(\d+)|V[0-9.]+ Signer(?: #(\d+))?:) certificate SHA-256 digest:[ \t]*([0-9A-Fa-f:]+)[ \t]*$""")
+        val matches = digestLine.findAll(output).toList()
+        if (matches.isEmpty() || matches.any { match ->
+                listOf(match.groupValues[1], match.groupValues[2]).any { it.isNotEmpty() && it != "1" }
+            }) return null
+        val digests = matches.map { it.groupValues[3].replace(":", "").lowercase() }.distinct()
+        if (digests.size != 1 || !digests.single().matches(Regex("[0-9a-f]{64}"))) return null
+        return digests.single().chunked(2).joinToString(":")
     }
 
     /**
@@ -558,19 +665,13 @@ class WebViewifyPlugin : Plugin<Project> {
             task.dependsOn("bundleAllWebViewAppsRelease")
 
             task.doLast {
-                val configFiles = ConfigDiscoverer.discover(project.rootProject.rootDir)
-                for (cf in configFiles) {
-                    val slug = cf.parentFile?.name ?: "unknown"
-                    val config = try {
-                        ConfigParser.parse(cf)
-                    } catch (e: Exception) {
-                        continue
-                    }
-
+                @Suppress("UNCHECKED_CAST")
+                val inventory = project.gradle.extensions.extraProperties.get("webviewify.inventory") as List<Pair<String, WebViewAppConfig>>
+                for ((slug, config) in inventory) {
                     val appId = config.app.applicationId
                     val versionName = config.app.versionName
                     val versionCode = config.app.versionCode
-                    val slugName = appId.split(".").last()
+                    val slugName = slug
 
                     val apkName = "$slugName/$appId-$versionName+$versionCode.apk"
                     val aabName = "$slugName/$appId-$versionName+$versionCode.aab"
@@ -582,8 +683,5 @@ class WebViewifyPlugin : Plugin<Project> {
             }
         }
 
-        generatedSubprojects.forEach { subproject ->
-            subproject.tasks.findByName("assembleDebug")?.dependsOn("cleanBeforeAssemble")
-        }
     }
 }
