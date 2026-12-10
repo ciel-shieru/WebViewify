@@ -59,11 +59,12 @@ if [[ -n $(awk 'NR > 1 && NF {print}' <<< "$inventory") ]]; then
     exit 1
 fi
 printf 'no\n' | "$avdmanager" create avd --name webviewify-ci --package 'system-images;android-37.0;google_apis;x86_64' --abi google_apis/x86_64
+grep '^target=' "$ANDROID_AVD_HOME/webviewify-ci.ini"
 cat >> "$ANDROID_AVD_HOME/webviewify-ci.avd/config.ini" <<'CONFIG'
 hw.ramSize=4096
 vm.heapSize=512
 CONFIG
-"$emulator" -avd webviewify-ci -port "$EMULATOR_PORT" -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot -no-boot-anim >"$workdir/emulator.log" 2>&1 &
+"$emulator" -avd webviewify-ci -port "$EMULATOR_PORT" -accel on -gpu swiftshader_indirect -partition-size 4096 -no-window -no-audio -no-snapshot -no-boot-anim >"$workdir/emulator.log" 2>&1 &
 pid=$!
 deadline=$((SECONDS + 600))
 ready=false
@@ -116,6 +117,7 @@ if [[ $(awk 'NR > 1 && NF {print $1}' <<< "$inventory") != "$ANDROID_SERIAL" ]];
     echo 'Expected only the managed emulator before running tests.' >&2
     exit 1
 fi
+timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell df -h /data
 bash scripts/ci/verify-synthetic-isolation.sh --prebuilt
 package_path=$(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path --user current android)
 if ! grep -q '^package:' <<< "$package_path"; then
