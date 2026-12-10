@@ -59,26 +59,51 @@ cat >> "$ANDROID_AVD_HOME/webviewify-ci.avd/config.ini" <<'CONFIG'
 hw.ramSize=4096
 vm.heapSize=512
 CONFIG
-"$emulator" -avd webviewify-ci -port "$EMULATOR_PORT" -accel on -no-window -no-audio -no-snapshot -no-boot-anim >"$workdir/emulator.log" 2>&1 &
+"$emulator" -avd webviewify-ci -port "$EMULATOR_PORT" -accel on -gpu swiftshader_indirect -no-window -no-audio -no-snapshot -no-boot-anim >"$workdir/emulator.log" 2>&1 &
 pid=$!
 deadline=$((SECONDS + 600))
 ready=false
+boot_reported=false
+package_reported=false
+last_stage='ADB/Android boot'
+last_error=''
+echo 'Waiting for ADB and Android boot.'
 while (( SECONDS < deadline )); do
     if ! kill -0 "$pid" 2>/dev/null; then
-        echo 'Emulator exited before readiness.' >&2
+        echo "Emulator exited before readiness; last stage: $last_stage. $last_error" >&2
         wait "$pid" || true
         exit 1
     fi
-    if [[ $(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] &&
-       timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path android >/dev/null 2>&1 &&
-       timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell input keyevent 82 >/dev/null 2>&1; then
-        ready=true
-        break
+    last_stage='ADB/Android boot'
+    if boot=$(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>"$workdir/probe-error"); then
+        boot=${boot//$'\r'/}
+        if [[ $boot == 1 ]]; then
+            if [[ $boot_reported == false ]]; then
+                echo 'Android boot completed; waiting for package manager.'
+                boot_reported=true
+            fi
+            last_stage='package manager'
+            if timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path android >"$workdir/probe-error" 2>&1; then
+                if [[ $package_reported == false ]]; then
+                    echo 'Package manager ready; waiting for input service.'
+                    package_reported=true
+                fi
+                last_stage='input service'
+                if timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell input keyevent 82 >"$workdir/probe-error" 2>&1; then
+                    echo 'Input service ready.'
+                    ready=true
+                    break
+                fi
+            fi
+        else
+            printf 'sys.boot_completed=%s\n' "$boot" >"$workdir/probe-error"
+        fi
     fi
+    last_error=$(tail -c 500 "$workdir/probe-error" | tr '\n\r' '  ')
     sleep 5
 done
 if [[ $ready != true ]]; then
-    echo 'Emulator did not become ready within 600 seconds.' >&2
+    echo "Emulator did not become ready within 600 seconds; last stage: $last_stage. $last_error" >&2
     exit 1
 fi
 inventory=$(timeout -k 2 10 "$adb" devices)
