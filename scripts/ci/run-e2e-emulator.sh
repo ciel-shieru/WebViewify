@@ -16,6 +16,10 @@ pid=''
 cleanup() {
     status=$?
     trap - EXIT
+    if (( status != 0 )) && [[ -n $pid ]]; then
+        echo 'Recent emulator crash buffer:' >&2
+        timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" logcat -b crash -d -t 100 2>&1 | tail -c 16384 >&2 || true
+    fi
     if [[ -n $pid ]]; then
         kill -TERM "$pid" 2>/dev/null || true
         for ((i = 0; i < 5; i++)); do
@@ -83,7 +87,8 @@ while (( SECONDS < deadline )); do
                 boot_reported=true
             fi
             last_stage='package manager'
-            if timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path android >"$workdir/probe-error" 2>&1; then
+            if timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path --user current android >"$workdir/probe-error" 2>&1 &&
+               grep -q '^package:' "$workdir/probe-error"; then
                 if [[ $package_reported == false ]]; then
                     echo 'Package manager ready; waiting for input service.'
                     package_reported=true
@@ -111,5 +116,10 @@ if [[ $(awk 'NR > 1 && NF {print $1}' <<< "$inventory") != "$ANDROID_SERIAL" ]];
     echo 'Expected only the managed emulator before running tests.' >&2
     exit 1
 fi
-bash scripts/ci/verify-synthetic-isolation.sh
+bash scripts/ci/verify-synthetic-isolation.sh --prebuilt
+package_path=$(timeout -k 2 10 "$adb" -s "$ANDROID_SERIAL" shell pm path --user current android)
+if ! grep -q '^package:' <<< "$package_path"; then
+    echo 'Package manager current-user check failed before connected tests.' >&2
+    exit 1
+fi
 bash scripts/ci/test-e2e.sh

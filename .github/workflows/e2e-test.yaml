@@ -44,6 +44,9 @@ jobs:
       - name: Create synthetic inventory
         run: scripts/ci/create-synthetic-config.sh
 
+      - name: Build synthetic and instrumentation APKs
+        run: ./gradlew :generated:fixture:assembleDebug :generated:fixture-passkey:assembleDebug :code:app:assembleDebug :code:app:assembleDebugAndroidTest --no-daemon
+
       - name: Grant runner access to KVM
         run: |
           test -c /dev/kvm

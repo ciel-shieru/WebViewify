@@ -7,7 +7,11 @@ adb="$ANDROID_HOME/platform-tools/adb"
 aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
 serial="emulator-$EMULATOR_PORT"
 
-./gradlew :generated:fixture:assembleDebug :generated:fixture-passkey:assembleDebug --no-daemon
+case "${1:-}" in
+    '') ./gradlew :generated:fixture:assembleDebug :generated:fixture-passkey:assembleDebug --no-daemon ;;
+    --prebuilt) ;;
+    *) echo 'Usage: verify-synthetic-isolation.sh [--prebuilt]' >&2; exit 2 ;;
+esac
 
 uids=()
 data_dirs=()
@@ -22,6 +26,11 @@ for fixture in fixture fixture-passkey; do
     esac
     [[ $package == "$expected_package" ]]
     packages+=("$package")
+    package_path=$(timeout -k 2 10 "$adb" -s "$serial" shell pm path --user current android)
+    if ! grep -q '^package:' <<< "$package_path"; then
+        echo 'Package manager current-user check failed before install.' >&2
+        exit 1
+    fi
     "$adb" -s "$serial" install -r "${apks[0]}"
     uid=$("$adb" -s "$serial" shell run-as "$package" id -u | tr -d '\r')
     data_dir=$("$adb" -s "$serial" shell run-as "$package" pwd -P | tr -d '\r')
