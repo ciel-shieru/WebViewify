@@ -18,6 +18,25 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Restore PR dependency cache
+        id: dependency-cache
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/webviewify-gradle-cache/modules-2
+          key: ${{ runner.os }}-${{ runner.arch }}-pr-${{ github.event.pull_request.number }}-gradle-modules-v1-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', '**/gradle.properties', '**/gradle-wrapper.properties', '**/gradle-wrapper.jar', '**/libs.versions.toml', '**/verification-metadata.xml', '**/*.lockfile', '**/gradle.lockfile', 'plugin/src/**', 'scripts/ci/create-synthetic-config.sh', 'scripts/ci/copy-gradle-modules.py') }}
+
+      - name: Copy exact dependency cache
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          target="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2"
+          python3 scripts/ci/copy-gradle-modules.py "$RUNNER_TEMP/webviewify-gradle-cache/modules-2" "$target"
+
+      - name: Reject partial dependency cache matches
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-matched-key != '' && steps.dependency-cache.outputs.cache-hit != 'true'
+        run: exit 1
+
       - name: Ensure fresh SDK directory
         run: test ! -e "$RUNNER_TEMP/webviewify-android-sdk" && test ! -L "$RUNNER_TEMP/webviewify-android-sdk"
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
@@ -43,3 +62,18 @@ jobs:
       - name: Run lint
         run: |
           source scripts/ci/lint.sh
+
+      - name: Stage dependency cache
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          source_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2"
+          stage="$RUNNER_TEMP/webviewify-gradle-cache/modules-2"
+          python3 scripts/ci/copy-gradle-modules.py "$source_dir" "$stage"
+
+      - name: Save PR dependency cache
+        if: github.event_name == 'pull_request' && steps.dependency-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/webviewify-gradle-cache/modules-2
+          key: ${{ steps.dependency-cache.outputs.cache-primary-key }}
